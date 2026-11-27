@@ -27,15 +27,13 @@ function renderSvgCurve(svgId, areaId, lineId, points, initialBalance = 0) {
   const max = Math.max(...vals);
   const range = (max - min) || 1.0;
 
-  const vb = svg.getAttribute('viewBox') || '0 0 860 220';
+  const vb = svg.getAttribute('viewBox') || '0 0 600 160';
   const vbParts = vb.split(/\s+/).map(Number);
-  const W = vbParts[2] || 800, H = (vbParts[3] || 220) - 20, padY = 20;
-  const padL = svgId === 'equity-svg' ? 52 : 0;
-  const plotW = W - padL - 10;
-  const stepX = plotW / (vals.length - 1);
+  const W = vbParts[2] || 600, H = (vbParts[3] || 160) - 16, padY = 16;
+  const stepX = (W - 16) / (vals.length - 1);
 
   const coords = vals.map((v, i) => {
-    const x = Math.round(padL + i * stepX);
+    const x = Math.round(8 + i * stepX);
     const y = Math.round(H - padY - ((v - min) / range) * (H - 2 * padY));
     return [x, y];
   });
@@ -46,14 +44,12 @@ function renderSvgCurve(svgId, areaId, lineId, points, initialBalance = 0) {
   if (area) {
     const lastX = coords[coords.length - 1][0];
     const firstX = coords[0][0];
-    const areaD = `${lineD} L${lastX},${H} L${firstX},${H} Z`;
-    area.setAttribute('d', areaD);
+    area.setAttribute('d', `${lineD} L${lastX},${H} L${firstX},${H} Z`);
   }
 
   const finalVal = vals[vals.length - 1];
   const startVal = initialBalance > 0 ? initialBalance : vals[0];
-  const color = finalVal >= startVal ? '#10b981' : '#f43f5e';
-  line.setAttribute('stroke', color);
+  line.setAttribute('stroke', finalVal >= startVal ? '#4cc38a' : '#e5484d');
   return true;
 }
 
@@ -106,16 +102,16 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
   let csrf = '', activeTab = 'monitor';
   let consecutiveNetErrors = 0;
   let cachedEquityPoints = [];
-  let cachedCoords = [];
   let chartMode = 'pnl'; // 'pnl' | 'dd'
+  let hoverIndex = -1;
   let cachedTheses = {};
   let selectedSymbol = null;
 
   const titles = {
-    monitor: 'میز معاملات و پایش سیستم',
-    settings: 'پیکربندی استراتژی و Decision AI',
-    backtest: 'شبیه‌ساز تاریخی و خودآموزی',
-    debug: 'کنسول لاگ زنده و عیب‌یابی'
+    monitor: 'میز معاملات',
+    settings: 'تنظیمات و هوش مصنوعی',
+    backtest: 'بک‌تست و آموزش',
+    debug: 'لاگ و عیب‌یابی'
   };
 
   function notice(text, error = false) {
@@ -133,11 +129,11 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     return node;
   }
 
-  function svgEl(tag, attrs = {}) {
-    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      node.setAttribute(k, String(v));
-    }
+  function bdi(text, cls) {
+    const node = document.createElement('bdi');
+    node.dir = 'ltr';
+    if (cls) node.className = cls;
+    node.textContent = text;
     return node;
   }
 
@@ -161,22 +157,35 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     return data;
   }
 
-  // --- Interactive Chart (Cumulative PnL OR Drawdown) ---
-  function renderInteractiveEquityChart(points) {
-    const svg = $('equity-svg');
-    const gridG = $('chart-grid');
-    const zeroG = $('chart-zero-line');
-    const labelsG = $('chart-labels');
-    const dotsG = $('chart-dots');
-    const area = $('equity-area');
-    const line = $('equity-line');
-    if (!svg || !line || !Array.isArray(points) || points.length < 2) {
-      cachedEquityPoints = [];
-      cachedCoords = [];
+  // --- HiDPI Financial Canvas Chart ---
+  function drawFinancialCanvas() {
+    const canvas = $('equity-canvas');
+    const wrap = $('equity-chart-wrap');
+    const emptyMsg = $('chart-empty-msg');
+    if (!canvas || !wrap) return false;
+
+    const points = cachedEquityPoints;
+    if (!Array.isArray(points) || points.length < 2) {
+      if (emptyMsg) emptyMsg.hidden = false;
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
       return false;
     }
+    if (emptyMsg) emptyMsg.hidden = true;
 
-    cachedEquityPoints = points;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = wrap.getBoundingClientRect();
+    const W = Math.max(300, Math.round(rect.width));
+    const H = Math.max(200, Math.round(rect.height));
+    if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
     const vals = points.map(p => {
       if (typeof p !== 'object') return Number(p || 0);
       return chartMode === 'dd' ? -Math.abs(Number(p.dd || 0)) : Number(p.balance ?? p.pnl ?? 0);
@@ -184,160 +193,199 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const minVal = Math.min(0, ...vals);
     const maxVal = Math.max(0, ...vals);
     const span = (maxVal - minVal) || 1.0;
-    const padVal = span * 0.12;
+    const padVal = span * 0.14;
     const yMin = minVal - padVal;
     const yMax = maxVal + padVal;
     const yRange = yMax - yMin;
 
-    const W = 860, H = 200, padL = 54, padR = 14, padT = 14, padB = 18;
+    const padL = 16, padR = 64, padT = 18, padB = 26;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-    const toY = v => Math.round(padT + (1 - (v - yMin) / yRange) * plotH);
+    const toY = v => padT + (1 - (v - yMin) / yRange) * plotH;
     const stepX = plotW / (vals.length - 1);
+    const coords = vals.map((v, i) => [padL + i * stepX, toY(v)]);
 
-    const coords = vals.map((v, i) => [Math.round(padL + i * stepX), toY(v)]);
-    cachedCoords = coords;
+    // Gridlines + Right Y-Axis ticks
+    ctx.font = '11px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i <= 4; i++) {
+      const val = yMin + (yRange * i) / 4;
+      const y = Math.round(toY(val)) + 0.5;
+      ctx.strokeStyle = 'rgba(237, 237, 237, 0.06)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-    if (gridG && labelsG) {
-      gridG.replaceChildren();
-      labelsG.replaceChildren();
-      for (let i = 0; i <= 4; i++) {
-        const val = yMin + (yRange * i) / 4;
-        const y = toY(val);
-        gridG.appendChild(svgEl('line', {
-          x1: padL, y1: y, x2: W - padR, y2: y,
-          stroke: '#1e2638', 'stroke-width': 1, 'stroke-dasharray': '2 3'
-        }));
-        const lbl = svgEl('text', {
-          x: padL - 6, y: y + 3,
-          fill: '#8492a6', 'font-size': 10, 'font-family': 'monospace', 'text-anchor': 'end'
-        });
-        lbl.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(2)}$`;
-        labelsG.appendChild(lbl);
-      }
-      [0, Math.floor((vals.length - 1) / 2), vals.length - 1].forEach((idx, k) => {
-        if (k === 1 && (idx === 0 || idx === vals.length - 1)) return;
-        const x = coords[idx][0];
+      ctx.fillStyle = '#85858b';
+      ctx.fillText(`${val >= 0 ? '+' : ''}${val.toFixed(2)}`, W - padR + 8, y);
+    }
+
+    // Zero baseline
+    const zy = Math.round(toY(0)) + 0.5;
+    ctx.strokeStyle = 'rgba(237, 237, 237, 0.18)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, zy);
+    ctx.lineTo(W - padR, zy);
+    ctx.stroke();
+
+    // X-Axis time labels
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#85858b';
+    const xTicks = [0, Math.floor((vals.length - 1) / 2), vals.length - 1];
+    xTicks.forEach((idx, k) => {
+      if (k === 1 && (idx === 0 || idx === vals.length - 1)) return;
+      const pt = points[idx];
+      const lbl = (typeof pt === 'object' && pt.ts) ? pt.ts.slice(5, 16) : `#${idx}`;
+      ctx.textAlign = idx === 0 ? 'left' : (idx === vals.length - 1 ? 'right' : 'center');
+      ctx.fillText(lbl, coords[idx][0], H - 10);
+    });
+
+    const finalVal = vals[vals.length - 1];
+    const isGood = chartMode === 'pnl' && finalVal >= 0;
+    const strokeCol = chartMode === 'dd' ? '#e5a93c' : (isGood ? '#4cc38a' : '#e5484d');
+    const fillTop = chartMode === 'dd' ? 'rgba(229, 169, 60, 0.18)' : (isGood ? 'rgba(76, 195, 138, 0.18)' : 'rgba(229, 72, 77, 0.18)');
+    const fillBot = 'rgba(15, 15, 16, 0.0)';
+
+    // Area fill
+    const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+    grad.addColorStop(0, fillTop);
+    grad.addColorStop(1, fillBot);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(coords[0][0], zy);
+    coords.forEach(([x, y]) => ctx.lineTo(x, y));
+    ctx.lineTo(coords[coords.length - 1][0], zy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Main curve
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    coords.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.stroke();
+
+    // Latest Value Pill on Right Y-Axis (TradingView style)
+    const lastY = coords[coords.length - 1][1];
+    const pillH = 20;
+    ctx.fillStyle = strokeCol;
+    ctx.beginPath();
+    ctx.roundRect(W - padR + 4, lastY - pillH / 2, padR - 8, pillH, 4);
+    ctx.fill();
+    ctx.fillStyle = '#0f0f10';
+    ctx.font = '600 11px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${finalVal >= 0 ? '+' : ''}${finalVal.toFixed(2)}`, W - padR / 2, lastY);
+
+    // Data points
+    if (coords.length <= 45) {
+      coords.forEach(([x, y], idx) => {
+        if (idx === 0) return;
         const pt = points[idx];
-        const txt = (typeof pt === 'object' && pt.ts) ? pt.ts.slice(5, 16) : `#${idx}`;
-        const xLbl = svgEl('text', {
-          x, y: 215, fill: '#8492a6', 'font-size': 9.5, 'font-family': 'monospace',
-          'text-anchor': idx === 0 ? 'start' : (idx === vals.length - 1 ? 'end' : 'middle')
-        });
-        xLbl.textContent = txt;
-        labelsG.appendChild(xLbl);
+        const p = typeof pt === 'object' ? Number(pt.pnl || 0) : 0;
+        ctx.fillStyle = chartMode === 'dd' ? '#e5a93c' : (p >= 0 ? '#4cc38a' : '#e5484d');
+        ctx.beginPath();
+        ctx.arc(x, y, idx === hoverIndex ? 4.5 : 2.5, 0, Math.PI * 2);
+        ctx.fill();
       });
     }
 
-    if (zeroG) {
-      zeroG.replaceChildren();
-      const zy = toY(0);
-      zeroG.appendChild(svgEl('line', {
-        x1: padL, y1: zy, x2: W - padR, y2: zy,
-        stroke: '#334155', 'stroke-width': 1
-      }));
-    }
-
-    const lineD = coords.reduce((acc, [x, y], i) => (i === 0 ? `M${x},${y}` : `${acc} L${x},${y}`), '');
-    line.setAttribute('d', lineD);
-
-    const isGood = chartMode === 'pnl' && vals[vals.length - 1] >= 0;
-    const strokeCol = chartMode === 'dd' ? '#f59e0b' : (isGood ? '#10b981' : '#f43f5e');
-    line.setAttribute('stroke', strokeCol);
-
-    if (area) {
-      const zy = toY(0);
-      const lastX = coords[coords.length - 1][0];
-      const firstX = coords[0][0];
-      area.setAttribute('d', `${lineD} L${lastX},${zy} L${firstX},${zy} Z`);
-      area.setAttribute('fill', chartMode === 'dd' ? 'rgba(245, 158, 11, 0.14)' : (isGood ? 'url(#equity-grad)' : 'rgba(244, 63, 94, 0.14)'));
-    }
-
-    if (dotsG) {
-      dotsG.replaceChildren();
-      if (coords.length <= 45) {
-        coords.forEach(([x, y], idx) => {
-          if (idx === 0) return;
-          const pt = points[idx];
-          const p = typeof pt === 'object' ? Number(pt.pnl || 0) : 0;
-          dotsG.appendChild(svgEl('circle', {
-            cx: x, cy: y, r: 2.6,
-            fill: chartMode === 'dd' ? '#f59e0b' : (p >= 0 ? '#10b981' : '#f43f5e'),
-            stroke: '#090c12', 'stroke-width': 1
-          }));
-        });
-      }
+    // Hover crosshair
+    if (hoverIndex >= 0 && hoverIndex < coords.length) {
+      const [hx, hy] = coords[hoverIndex];
+      ctx.strokeStyle = 'rgba(237, 237, 237, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(hx, padT);
+      ctx.lineTo(hx, padT + plotH);
+      ctx.moveTo(padL, hy);
+      ctx.lineTo(W - padR, hy);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     return true;
   }
+
+  const chartWrap = $('equity-chart-wrap');
+  chartWrap?.addEventListener('mousemove', evt => {
+    const readout = $('chart-readout');
+    if (!cachedEquityPoints.length || cachedEquityPoints.length < 2) return;
+    const rect = chartWrap.getBoundingClientRect();
+    const padL = 16, padR = 64;
+    const plotW = Math.max(1, rect.width - padL - padR);
+    const relX = Math.max(0, Math.min(plotW, evt.clientX - rect.left - padL));
+    const idx = Math.round((relX / plotW) * (cachedEquityPoints.length - 1));
+    hoverIndex = Math.max(0, Math.min(cachedEquityPoints.length - 1, idx));
+    drawFinancialCanvas();
+
+    if (readout) {
+      const pt = cachedEquityPoints[hoverIndex];
+      readout.hidden = false;
+      if (typeof pt === 'object') {
+        const balStr = `${pt.balance >= 0 ? '+' : ''}${Number(pt.balance || 0).toFixed(2)}$`;
+        const pnlStr = `${pt.pnl >= 0 ? '+' : ''}${Number(pt.pnl || 0).toFixed(2)}$`;
+        readout.textContent = pt.idx === 0
+          ? 'Start: $0.00'
+          : `#${pt.idx} ${pt.symbol} (${pt.direction}) | PnL: ${pnlStr} | Equity: ${balStr} | DD: -$${Number(pt.dd || 0).toFixed(2)}`;
+      }
+    }
+  });
+  chartWrap?.addEventListener('mouseleave', () => {
+    hoverIndex = -1;
+    const readout = $('chart-readout');
+    if (readout) readout.hidden = true;
+    drawFinancialCanvas();
+  });
+  window.addEventListener('resize', drawFinancialCanvas);
 
   $('chart-mode-pnl')?.addEventListener('click', () => {
     chartMode = 'pnl';
     $('chart-mode-pnl').classList.add('active');
     $('chart-mode-dd').classList.remove('active');
-    renderInteractiveEquityChart(cachedEquityPoints);
+    drawFinancialCanvas();
   });
   $('chart-mode-dd')?.addEventListener('click', () => {
     chartMode = 'dd';
     $('chart-mode-dd').classList.add('active');
     $('chart-mode-pnl').classList.remove('active');
-    renderInteractiveEquityChart(cachedEquityPoints);
+    drawFinancialCanvas();
   });
 
-  const chartWrap = $('equity-chart-wrap');
-  chartWrap?.addEventListener('mousemove', evt => {
-    const svg = $('equity-svg');
-    const crosshair = $('chart-crosshair-x');
-    const tip = $('chart-tooltip');
-    if (!svg || !crosshair || !tip || !cachedCoords.length) return;
-    const rect = svg.getBoundingClientRect();
-    const relX = ((evt.clientX - rect.left) / rect.width) * 860;
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    cachedCoords.forEach(([cx], idx) => {
-      const d = Math.abs(cx - relX);
-      if (d < bestDist) { bestDist = d; bestIdx = idx; }
-    });
-    const [bx] = cachedCoords[bestIdx];
-    const pt = cachedEquityPoints[bestIdx];
-    crosshair.setAttribute('x1', bx);
-    crosshair.setAttribute('x2', bx);
-    crosshair.hidden = false;
-    tip.hidden = false;
-    if (typeof pt === 'object') {
-      const balStr = `${pt.balance >= 0 ? '+' : ''}${Number(pt.balance || 0).toFixed(2)}$`;
-      const pnlStr = `${pt.pnl >= 0 ? '+' : ''}${Number(pt.pnl || 0).toFixed(2)}$`;
-      tip.textContent = pt.idx === 0
-        ? 'نقطه شروع: $0.00'
-        : `#${pt.idx} ${pt.symbol} (${pt.direction}) | معامله: ${pnlStr} | تجمعی: ${balStr} | DD: $${Number(pt.dd || 0).toFixed(2)}${pt.ts ? ' | ' + pt.ts : ''}`;
-    } else {
-      tip.textContent = `معامله #${bestIdx}: ${Number(pt).toFixed(2)}$`;
+  // --- Navigation & Keyboard Shortcuts (1..4) ---
+  function switchMainTab(tabId) {
+    document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+    document.querySelectorAll('section.tab-pane').forEach(s => { s.hidden = (s.id !== tabId); });
+    activeTab = tabId;
+    const pageTitle = $('page-title');
+    if (pageTitle) pageTitle.textContent = titles[tabId] || 'میز معاملات';
+    if (tabId === 'monitor') {
+      refresh();
+      requestAnimationFrame(drawFinancialCanvas);
     }
-  });
-  chartWrap?.addEventListener('mouseleave', () => {
-    const crosshair = $('chart-crosshair-x');
-    const tip = $('chart-tooltip');
-    if (crosshair) crosshair.hidden = true;
-    if (tip) tip.hidden = true;
+    if (tabId === 'settings') loadSettings();
+  }
+
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.addEventListener('click', () => switchMainTab(btn.dataset.tab));
   });
 
-  // --- Main Tab Navigation ---
-  document.querySelectorAll('nav .nav').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('nav .nav').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('section.tab-pane').forEach(s => s.hidden = true);
-      btn.classList.add('active');
-      activeTab = btn.dataset.tab;
-      const target = $(activeTab);
-      if (target) target.hidden = false;
-      const pageTitle = $('page-title');
-      if (pageTitle) pageTitle.textContent = titles[activeTab] || 'میز معاملات';
-      if (activeTab === 'monitor') refresh();
-      if (activeTab === 'settings') loadSettings();
-    });
+  document.addEventListener('keydown', evt => {
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+    if (evt.key === '1') switchMainTab('monitor');
+    if (evt.key === '2') switchMainTab('settings');
+    if (evt.key === '3') switchMainTab('backtest');
+    if (evt.key === '4') switchMainTab('debug');
   });
 
-  // --- Bottom Dock Tabs ---
   function switchDock(dockId) {
     document.querySelectorAll('.dock-tab').forEach(b => b.classList.toggle('active', b.dataset.dock === dockId));
     document.querySelectorAll('.dock-pane').forEach(p => { p.hidden = (p.id !== dockId); });
@@ -348,15 +396,15 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     btn.addEventListener('click', () => switchDock(btn.dataset.dock));
   });
 
-  // --- Weekly Markdown Audit Generator ---
   async function loadWeeklyReport(openDock = false) {
     try {
       const res = await api('/api/reports/weekly');
       setTxt('weekly-path-label', res.path || res.filename || 'reports/weekly.md');
-      setTxt('weekly-md-preview', res.markdown || 'گزارش خالی است.');
+      setTxt('weekly-md-preview', res.markdown || 'گزارش خالی است');
       if (openDock) {
+        switchMainTab('monitor');
         switchDock('dock-weekly');
-        notice(`گزارش هفتگی در ${res.filename} ذخیره و نمایش داده شد.`);
+        notice(`گزارش هفتگی در ${res.filename} ذخیره و باز شد.`);
       }
     } catch (e) {
       notice(`خطا در تولید گزارش هفتگی: ${e.message}`, true);
@@ -365,7 +413,6 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
   $('export-weekly-btn')?.addEventListener('click', () => loadWeeklyReport(true));
   $('refresh-weekly-btn')?.addEventListener('click', () => loadWeeklyReport(true));
 
-  // --- Load Full Settings ---
   async function loadSettings() {
     try {
       const cfg = await api('/api/config/full');
@@ -405,7 +452,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
         }
       };
       await api('/api/config/full', payload);
-      notice('تنظیمات استراتژی با موفقیت ذخیره شد.');
+      notice('تنظیمات استراتژی ذخیره شد.');
     } catch (e) {
       notice(e.message, true);
     } finally {
@@ -447,7 +494,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     out.textContent = 'در حال ارسال درخواست آزمایشی به سرور گوگل...';
     try {
       const res = await api('/api/ai/test', { model: $('cfg-ai-model').value });
-      out.textContent = `پاسخ موفق دریافت شد! تاخیر: ${res.latency_ms}ms\n${res.content || JSON.stringify(res, null, 2)}`;
+      out.textContent = `پاسخ موفق دریافت شد (${res.latency_ms}ms)\n${res.content || JSON.stringify(res, null, 2)}`;
     } catch (e) {
       out.textContent = `خطا در برقراری ارتباط: ${e.message}`;
     } finally {
@@ -462,20 +509,20 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     try {
       if (action === 'start') {
         await api('/api/process/start', { mode: 'mt5' });
-        notice('فرآیند تریدر با موفقیت روی حساب متاتریدر ۵ شروع به کار کرد.');
+        notice('فرآیند تریدر روی متاتریدر ۵ شروع شد.');
       } else {
         await api('/api/process/stop', {});
-        notice('فرآیند تریدر متوقف گردید.');
+        notice('فرآیند تریدر متوقف شد.');
       }
       await refresh();
     } catch (e) {
       const msg = e.message || '';
       if (msg.includes('not reachable') || msg.includes('terminal')) {
-        notice('خطا: ترمینال MetaTrader 5 باز نیست! لطفاً نرم‌افزار متاتریدر ۵ را باز کرده و وارد حساب شوید.', true);
+        notice('ترمینال MetaTrader 5 باز نیست. نرم‌افزار را باز کرده و وارد حساب شوید.', true);
       } else if (msg.includes('NOT a demo')) {
-        notice('خطای ایمنی: اکانت متاتریدر دمو نیست!', true);
+        notice('اکانت متاتریدر دمو نیست. ربات تنها روی حساب آزمایشی اجرا می‌شود.', true);
       } else {
-        notice(`خطا در اجرای فرآیند تریدر: ${msg}`, true);
+        notice(`خطا در اجرای تریدر: ${msg}`, true);
       }
     } finally {
       if (btn) btn.disabled = false;
@@ -499,7 +546,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     if (s.includes('XAU') || s.includes('GOLD')) return { label: 'GOLD', cls: 'metals' };
     if (s.includes('BRENT') || s.includes('OIL')) return { label: 'OIL', cls: 'commodities' };
     if (s.includes('US30') || s.includes('DJ')) return { label: 'INDEX', cls: 'indices' };
-    return { label: 'FOREX', cls: 'forex' };
+    return { label: 'FX', cls: 'forex' };
   }
 
   function formatFreshness(isoTs, marketOpen) {
@@ -509,9 +556,9 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     if (Number.isNaN(dt.getTime())) return { text: 'نامشخص', cls: 'stale' };
     const diffMin = Math.max(0, Math.round((Date.now() - dt.getTime()) / 60000));
     if (diffMin <= 2) return { text: 'تازه', cls: 'fresh' };
-    if (diffMin <= 20) return { text: `${diffMin}m پیش`, cls: 'fresh' };
-    if (diffMin < 120) return { text: `${diffMin}m پیش`, cls: 'stale' };
-    return { text: `${Math.round(diffMin / 60)}h پیش`, cls: 'stale' };
+    if (diffMin <= 20) return { text: `${diffMin} دقیقه پیش`, cls: 'fresh' };
+    if (diffMin < 120) return { text: `${diffMin} دقیقه پیش`, cls: 'stale' };
+    return { text: `${Math.round(diffMin / 60)} ساعت پیش`, cls: 'stale' };
   }
 
   function renderSymbolInspector(sym) {
@@ -520,32 +567,32 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     box.replaceChildren();
     const info = cachedTheses[sym];
     if (!info) {
-      box.appendChild(el('div', 'inspector-empty', 'روی هر نماد کلیک کنید تا جزئیات کامل کندل، فیلترها و دلیل ورود/عدم ورود نمایش داده شود.'));
+      box.appendChild(el('div', 'inspector-placeholder', 'برای مشاهده وضعیت کندل، مراحل فیلتر و دلیل ورود روی یک نماد کلیک کنید'));
       return;
     }
 
     const head = el('div', 'inspector-head');
-    const title = el('strong', '', `${sym} (${info.entry_tf || 'M15'})`);
+    const title = el('strong');
+    title.appendChild(bdi(`${sym} (${info.entry_tf || 'M15'})`));
     const candleStr = info.candle_time ? info.candle_time.replace('T', ' ').slice(5, 16) : 'N/A';
     const fresh = formatFreshness(info.analyzed_at || info.ts, info.market_open !== false);
-    const meta = el('span', `freshness-pill ${fresh.cls}`, `کندل: ${candleStr} (${fresh.text})`);
+    const meta = el('span', `freshness-pill ${fresh.cls}`, `کندل ${candleStr} (${fresh.text})`);
     head.append(title, meta);
     box.appendChild(head);
 
     const wrap = el('div', 'stage-pills');
     const stages = Array.isArray(info.pipeline_stages) ? info.pipeline_stages : [];
     stages.forEach(st => {
-      const icon = st.status === 'pass' ? '✓' : (st.status === 'fail' ? '✗' : (st.status === 'wait' ? '◷' : '-'));
-      wrap.appendChild(el('span', `stage-pill ${st.status || ''}`, `${st.label} ${icon}${st.detail ? ' (' + st.detail + ')' : ''}`));
+      const icon = st.status === 'pass' ? '✓' : (st.status === 'fail' ? '✗' : (st.status === 'wait' ? '◷' : '·'));
+      wrap.appendChild(el('span', `stage-pill ${st.status || ''}`, `${st.label} ${icon}${st.detail ? ' ' + st.detail : ''}`));
     });
     box.appendChild(wrap);
 
-    const reason = el('div', '', info.persian_desc || info.thesis || 'در حال پایش...');
-    reason.style.marginTop = '6px';
+    const reason = el('div', '', info.persian_desc || info.thesis || 'در حال پایش');
+    reason.style.marginTop = '8px';
     box.appendChild(reason);
   }
 
-  // --- Master-Detail Watchlist Table ---
   function renderPipelineAudit(theses) {
     cachedTheses = theses || {};
     const root = $('pipeline-audit-table');
@@ -553,7 +600,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     root.replaceChildren();
     const entries = Object.entries(cachedTheses);
     if (!entries.length) {
-      root.appendChild(el('div', 'empty', 'هنوز هیچ نمادی اسکن نشده است.'));
+      root.appendChild(el('div', 'empty', 'هنوز نمادی اسکن نشده است'));
       return;
     }
 
@@ -564,7 +611,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const t = document.createElement('table');
     const thead = document.createElement('thead');
     const htr = document.createElement('tr');
-    ['نماد', 'وضعیت / کندل', 'خلاصه پایپ‌لاین'].forEach(h => {
+    ['نماد', 'تازگی کندل', 'وضعیت فیلتر'].forEach(h => {
       const th = document.createElement('th');
       th.textContent = h;
       htr.appendChild(th);
@@ -584,7 +631,9 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       const tdSym = el('td');
       const asset = getAssetLabel(sym, info.is_crypto ? 'crypto' : '');
       tdSym.appendChild(el('span', `asset-pill ${asset.cls}`, asset.label));
-      tdSym.appendChild(el('strong', '', sym));
+      const symStrong = el('strong');
+      symStrong.appendChild(bdi(sym));
+      tdSym.appendChild(symStrong);
       tr.appendChild(tdSym);
 
       const tdTime = el('td');
@@ -626,13 +675,13 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const countBadge = $('pos-count-badge');
     if (countBadge) countBadge.textContent = String((rows || []).length);
     if (!rows || !rows.length) {
-      root.appendChild(el('div', 'empty', 'در حال حاضر هیچ پوزیشن بازی وجود ندارد.'));
+      root.appendChild(el('div', 'empty', 'هیچ پوزیشن بازی وجود ندارد'));
       return;
     }
     const t = document.createElement('table');
     const thead = document.createElement('thead');
     const headerTr = document.createElement('tr');
-    ['تیکت', 'نماد', 'جهت', 'حجم', 'ورود', 'SL / TP', 'سود / زیان'].forEach(h => {
+    ['تیکت', 'نماد', 'جهت', 'حجم', 'ورود', 'حد ضرر / سود', 'سود / زیان'].forEach(h => {
       const th = document.createElement('th');
       th.textContent = h;
       headerTr.appendChild(th);
@@ -643,18 +692,20 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const b = document.createElement('tbody');
     rows.forEach(r => {
       const tr = document.createElement('tr');
-      tr.appendChild(el('td', '', String(r.ticket || 'N/A')));
+      tr.appendChild(el('td', 'num', String(r.ticket || 'N/A')));
       const tdSym = el('td');
-      tdSym.appendChild(el('strong', '', r.symbol));
+      tdSym.appendChild(bdi(r.symbol));
       tr.appendChild(tdSym);
       const tdDir = el('td');
       tdDir.appendChild(el('span', r.direction === 'BUY' ? 'pill-buy' : 'pill-sell', r.direction || 'N/A'));
       tr.appendChild(tdDir);
-      tr.appendChild(el('td', '', `${r.volume} lot`));
-      tr.appendChild(el('td', '', String(r.entry_price || 'N/A')));
-      tr.appendChild(el('td', '', `${r.stop_loss || 'N/A'} / ${r.take_profit || 'N/A'}`));
+      tr.appendChild(el('td', 'num', String(r.volume)));
+      tr.appendChild(el('td', 'num', String(r.entry_price || 'N/A')));
+      tr.appendChild(el('td', 'num', `${r.stop_loss || 'N/A'} / ${r.take_profit || 'N/A'}`));
       const pnl = Number(r.profit_loss || 0);
-      tr.appendChild(el('td', pnl >= 0 ? 'pill-win' : 'pill-loss', `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} $`));
+      const tdPnl = el('td', pnl >= 0 ? 'pill-win num' : 'pill-loss num');
+      tdPnl.appendChild(bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
+      tr.appendChild(tdPnl);
       b.appendChild(tr);
     });
     t.appendChild(b);
@@ -672,7 +723,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     symbols.forEach(s => {
       const opt = document.createElement('option');
       opt.value = s;
-      opt.textContent = `${s} (واچ‌لیست)`;
+      opt.textContent = s;
       sel.appendChild(opt);
     });
     if (symbols.includes(curVal)) sel.value = curVal;
@@ -685,8 +736,8 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     if (!card || !view) return;
     card.hidden = false;
     if (!trades || !trades.length) {
-      if (badge) badge.textContent = '0 معامله';
-      view.replaceChildren(el('div', 'empty', 'در این بازه تاریخی هیچ ستاپی طبق فیلترهای استراتژی صادر نشد.'));
+      if (badge) badge.textContent = '0';
+      view.replaceChildren(el('div', 'empty', 'در این بازه تاریخی معامله‌ای صادر نشد'));
       return;
     }
     if (badge) badge.textContent = `${trades.length} معامله`;
@@ -706,17 +757,19 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const b = document.createElement('tbody');
     trades.slice().reverse().forEach((trData, idx) => {
       const tr = document.createElement('tr');
-      tr.appendChild(el('td', '', String(trades.length - idx)));
+      tr.appendChild(el('td', 'num', String(trades.length - idx)));
       const tdDir = el('td');
       tdDir.appendChild(el('span', trData.direction === 'BUY' ? 'pill-buy' : 'pill-sell', trData.direction));
       tr.appendChild(tdDir);
-      tr.appendChild(el('td', '', (trData.entry_time || '').replace('T', ' ').substring(5, 16)));
-      tr.appendChild(el('td', '', (trData.exit_time || '').replace('T', ' ').substring(5, 16)));
-      tr.appendChild(el('td', '', String(trData.entry_price)));
-      tr.appendChild(el('td', '', String(trData.exit_price)));
-      tr.appendChild(el('td', '', `${trData.lots} lot`));
+      tr.appendChild(el('td', 'num', (trData.entry_time || '').replace('T', ' ').substring(5, 16)));
+      tr.appendChild(el('td', 'num', (trData.exit_time || '').replace('T', ' ').substring(5, 16)));
+      tr.appendChild(el('td', 'num', String(trData.entry_price)));
+      tr.appendChild(el('td', 'num', String(trData.exit_price)));
+      tr.appendChild(el('td', 'num', String(trData.lots)));
       const pnl = Number(trData.pnl || 0);
-      tr.appendChild(el('td', pnl >= 0 ? 'pill-win' : 'pill-loss', `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} $`));
+      const tdPnl = el('td', pnl >= 0 ? 'pill-win num' : 'pill-loss num');
+      tdPnl.appendChild(bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
+      tr.appendChild(tdPnl);
       const tdOutcome = el('td');
       tdOutcome.appendChild(el('span', trData.outcome === 'WIN' ? 'pill-win' : 'pill-loss', trData.outcome === 'WIN' ? 'برد' : 'باخت'));
       tr.appendChild(tdOutcome);
@@ -760,8 +813,8 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     root.replaceChildren();
     if (!displayRows || !displayRows.length) {
       const msg = activeTradeFilter === 'crypto'
-        ? 'هنوز معامله‌ای در بازار کریپتو ثبت نشده است.'
-        : 'هیچ معامله‌ای در این دسته‌بندی وجود ندارد.';
+        ? 'هنوز معامله‌ای در بازار کریپتو ثبت نشده است'
+        : 'معامله‌ای در این دسته‌بندی وجود ندارد';
       root.appendChild(el('div', 'empty', msg));
       return;
     }
@@ -780,37 +833,40 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const b = document.createElement('tbody');
     displayRows.slice(0, 40).forEach(r => {
       const pnl = Number(r.profit_loss || 0);
-      const pnlClass = pnl >= 0 ? 'pill-win' : 'pill-loss';
-      const pnlText = (pnl >= 0 ? '+' : '') + pnl.toFixed(2) + ' $';
-
       const tr = document.createElement('tr');
 
       const tdSym = el('td');
       const asset = getAssetLabel(r.symbol, r.asset_class);
       tdSym.appendChild(el('span', `asset-pill ${asset.cls}`, asset.label));
-      tdSym.appendChild(el('strong', '', r.symbol));
+      const symBdi = bdi(r.symbol);
+      symBdi.style.fontWeight = '500';
+      tdSym.appendChild(symBdi);
       tr.appendChild(tdSym);
 
       const tdDir = el('td');
       tdDir.appendChild(el('span', r.direction === 'BUY' ? 'pill-buy' : 'pill-sell', r.direction || 'N/A'));
-      tdDir.appendChild(el('span', '', ` ${r.position_size || 0.01}`));
+      tdDir.appendChild(el('span', 'num', ` ${r.position_size || 0.01}`));
       tr.appendChild(tdDir);
 
       const entryVal = r.entry != null ? String(r.entry) : (r.entry_price != null ? String(r.entry_price) : 'N/A');
       const exitVal = r.exit_price != null ? String(r.exit_price) : 'باز';
-      tr.appendChild(el('td', '', `${entryVal} / ${exitVal}`));
+      const tdPrices = el('td', 'num');
+      tdPrices.appendChild(bdi(`${entryVal} / ${exitVal}`));
+      tr.appendChild(tdPrices);
 
       const qConf = r.ai_confidence != null ? `${r.ai_confidence}%` : '-';
       const gProb = r.gemini_prob != null ? `${r.gemini_prob}%` : '-';
-      tr.appendChild(el('td', '', `${qConf} / ${gProb}`));
+      tr.appendChild(el('td', 'num', `${qConf} / ${gProb}`));
 
-      tr.appendChild(el('td', pnlClass, pnlText));
+      const tdPnl = el('td', pnl >= 0 ? 'pill-win num' : 'pill-loss num');
+      tdPnl.appendChild(bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
+      tr.appendChild(tdPnl);
 
       const tdReason = el('td', 'reason-cell');
       const reasonTxt = r.setup || r.thesis || 'Quant Setup';
       tdReason.appendChild(el('div', '', reasonTxt.slice(0, 90)));
       if (pnl < 0 && r.review_text) {
-        tdReason.appendChild(el('span', 'loss-reason-note', `علت ضرر: ${r.review_text}`));
+        tdReason.appendChild(el('span', 'loss-reason-note', r.review_text));
       }
       tr.appendChild(tdReason);
 
@@ -830,14 +886,14 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
 
     if (badge) badge.textContent = String(audits.length);
     if (!audits.length && !learnedEntries.length) {
-      root.appendChild(el('div', 'empty', 'تاکنون هیچ معامله زیان‌دهی ثبت نشده است.'));
+      root.appendChild(el('div', 'empty', 'تاکنون معامله زیان‌دهی ثبت نشده است'));
       return;
     }
 
     const t = document.createElement('table');
     const thead = document.createElement('thead');
     const htr = document.createElement('tr');
-    ['نماد', 'زمان خروج', 'زیان ($)', 'دسته‌بندی خطا', 'کالبدشکافی و درس آموخته'].forEach(h => {
+    ['نماد', 'زمان خروج', 'زیان', 'دسته‌بندی', 'کالبدشکافی و درس آموخته'].forEach(h => {
       const th = document.createElement('th');
       th.textContent = h;
       htr.appendChild(th);
@@ -849,21 +905,23 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     audits.forEach(a => {
       const tr = document.createElement('tr');
       const tdSym = el('td');
-      tdSym.appendChild(el('strong', '', a.symbol || 'N/A'));
+      tdSym.appendChild(bdi(a.symbol || 'N/A'));
       tr.appendChild(tdSym);
-      tr.appendChild(el('td', '', (a.exit_ts || '').replace('T', ' ').slice(5, 16) || 'N/A'));
-      tr.appendChild(el('td', 'pill-loss', `${Number(a.profit_loss || 0).toFixed(2)} $`));
-      tr.appendChild(el('td', '', a.classification || 'LOSS_CLOSED'));
-      tr.appendChild(el('td', 'reason-cell', a.review || 'بررسی خودکار ثبت نشده؛ در حال پایش الگوی بعدی.'));
+      tr.appendChild(el('td', 'num', (a.exit_ts || '').replace('T', ' ').slice(5, 16) || 'N/A'));
+      const tdLoss = el('td', 'pill-loss num');
+      tdLoss.appendChild(bdi(`$${Number(a.profit_loss || 0).toFixed(2)}`));
+      tr.appendChild(tdLoss);
+      tr.appendChild(el('td', 'num', a.classification || 'LOSS_CLOSED'));
+      tr.appendChild(el('td', 'reason-cell', a.review || 'بررسی خودکار ثبت نشده؛ در حال پایش الگوی بعدی'));
       tbody.appendChild(tr);
     });
 
     learnedEntries.forEach(([sym, prof]) => {
       const tr = document.createElement('tr');
-      tr.appendChild(el('td', '', sym));
+      tr.appendChild(el('td', 'num', sym));
       tr.appendChild(el('td', '', 'تنظیم تطبیقی'));
-      tr.appendChild(el('td', '', `ADX>=${prof.params?.adx_min || 18}`));
-      tr.appendChild(el('td', '', 'SELF_LEARNED'));
+      tr.appendChild(el('td', 'num', `ADX>=${prof.params?.adx_min || 18}`));
+      tr.appendChild(el('td', 'num', 'SELF_LEARNED'));
       tr.appendChild(el('td', 'reason-cell', prof.last_lesson));
       tbody.appendChild(tr);
     });
@@ -892,19 +950,21 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
 
       const isRunning = Boolean(proc.running || proc.state === 'RUNNING');
       setTxt('process-state', isRunning ? 'فعال' : 'متوقف');
-      setCls('process-state', `ticker-v ${isRunning ? 'good' : 'bad'}`);
+      setCls('process-state', `stat-val ${isRunning ? 'good' : 'bad'}`);
+      const dot = $('terminal-dot');
+      if (dot) dot.className = `status-dot ${isRunning ? 'online' : ''}`;
       const startEl = $('start-agent');
       const stopEl = $('stop-agent');
       if (startEl) startEl.disabled = isRunning;
       if (stopEl) stopEl.disabled = !isRunning;
       setTxt('connection', isRunning ? 'متصل' : 'آماده');
-      setCls('connection', 'telemetry-pill ' + (isRunning ? 'good' : ''));
+      setCls('connection', `meta-status ${isRunning ? 'good' : ''}`);
 
       const dbAlert = $('db-alert');
       if (dbAlert) {
         if (overview.database_broken) {
           dbAlert.hidden = false;
-          dbAlert.textContent = 'پایگاه داده قفل یا معیوب است. برای بازیابی: python recover_db.py';
+          dbAlert.textContent = 'پایگاه داده قفل یا معیوب است. برای بازیابی اجرا کنید: python recover_db.py';
         } else {
           dbAlert.hidden = true;
         }
@@ -915,25 +975,26 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       if (acc.balance != null) {
         setTxt('live-balance', `$${acc.balance.toFixed(2)}`);
         setTxt('live-equity', `Eq: $${acc.equity?.toFixed(2) || acc.balance.toFixed(2)}`);
-        setTxt('sidebar-account-desc', `لایو دمو (${acc.server || 'MT5'}) · لاگین: ${acc.login || 'N/A'}`);
+        setTxt('sidebar-account-desc', `سرور ${acc.server || 'MT5'} · لاگین ${acc.login || 'N/A'}`);
+        setTxt('mt5-status', 'متصل');
       } else {
         setTxt('live-balance', `$${bal.toFixed(2)}`);
         setTxt('live-equity', `Eq: $${bal.toFixed(2)}`);
       }
 
-      const todayPnl = Number(overview.today_pnl || 0);
-      const todayPct = Number(overview.today_pnl_percent || (bal > 0 ? (todayPnl / bal * 100) : 0));
-      setTxt('today-pnl', `${todayPnl >= 0 ? '+' : ''}${todayPnl.toFixed(2)} $`);
-      setCls('today-pnl', `ticker-v num ${todayPnl >= 0 ? 'good' : 'bad'}`);
+      const todayPnl = Number(overview.today_pnl != null ? overview.today_pnl : 0);
+      const todayPct = Number(overview.today_pnl_percent != null ? overview.today_pnl_percent : (bal > 0 ? (todayPnl / bal * 100) : 0));
+      setTxt('today-pnl', `${todayPnl >= 0 ? '+' : '-'}$${Math.abs(todayPnl).toFixed(2)}`);
+      setCls('today-pnl', todayPnl >= 0 ? 'good' : 'bad');
       setTxt('today-pnl-pct', `${todayPct >= 0 ? '+' : ''}${todayPct.toFixed(2)}%`);
-      setCls('today-pnl-pct', `num ${todayPnl >= 0 ? 'good' : 'bad'}`);
+      setCls('today-pnl-pct', todayPnl >= 0 ? 'good' : 'bad');
 
       const totalPnl = Number(overview.total_pnl != null ? overview.total_pnl : 0);
       const totalPct = Number(overview.total_pnl_percent != null ? overview.total_pnl_percent : (totalPnl / 30.0 * 100));
-      setTxt('total-pnl', `${totalPnl >= 0 ? '+' : ''}${totalPnl.toFixed(2)} $`);
-      setCls('total-pnl', `ticker-v num ${totalPnl >= 0 ? 'good' : 'bad'}`);
+      setTxt('total-pnl', `${totalPnl >= 0 ? '+' : '-'}$${Math.abs(totalPnl).toFixed(2)}`);
+      setCls('total-pnl', totalPnl >= 0 ? 'good' : 'bad');
       setTxt('total-pnl-pct', `${totalPct >= 0 ? '+' : ''}${totalPct.toFixed(1)}%`);
-      setCls('total-pnl-pct', `num ${totalPnl >= 0 ? 'good' : 'bad'}`);
+      setCls('total-pnl-pct', totalPnl >= 0 ? 'good' : 'bad');
 
       setTxt('open-pos', String((pos || []).length));
 
@@ -941,10 +1002,10 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       const totalTrades = Number(sum.total_trades || (trades || []).length);
       const winRate = Number(sum.win_rate || 0);
       setTxt('kpi-winrate', totalTrades ? `${winRate.toFixed(1)}%` : 'N/A');
-      setTxt('winrate-badge', `WR: ${totalTrades ? winRate.toFixed(0) + '%' : '0%'}`);
+      setTxt('winrate-badge', `نرخ برد: ${totalTrades ? winRate.toFixed(0) + '%' : '0%'}`);
       setTxt('kpi-pf', totalTrades && sum.profit_factor != null ? (sum.profit_factor >= 99 ? 'Max' : Number(sum.profit_factor).toFixed(2)) : 'N/A');
       setTxt('kpi-sharpe', totalTrades >= 2 && sum.sharpe_ratio != null ? Number(sum.sharpe_ratio).toFixed(2) : 'N/A');
-      setTxt('kpi-exp', totalTrades && sum.expectancy != null ? `${sum.expectancy >= 0 ? '+' : ''}$${Number(sum.expectancy).toFixed(2)}` : '$0.00');
+      setTxt('kpi-exp', totalTrades && sum.expectancy != null ? `${sum.expectancy >= 0 ? '+' : '-'}$${Math.abs(Number(sum.expectancy)).toFixed(2)}` : '$0.00');
       setTxt('kpi-dd', totalTrades && sum.max_drawdown != null ? `$${Number(sum.max_drawdown).toFixed(2)} (${sum.max_drawdown_pct || 0}%)` : '$0.00');
 
       const cStats = sum.crypto_stats || {};
@@ -952,22 +1013,20 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       const cPnl = Number(cStats.total_pnl || 0);
       const tPnl = Number(tStats.total_pnl != null ? tStats.total_pnl : totalPnl);
 
-      setTxt('crypto-pnl', `${cPnl >= 0 ? '+' : ''}${cPnl.toFixed(2)} $`);
-      setCls('crypto-pnl', `ticker-v num ${cPnl > 0 ? 'good' : (cPnl < 0 ? 'bad' : '')}`);
-      setTxt('crypto-meta', `${cStats.trades || 0} ترید | WR: ${cStats.trades ? cStats.win_rate + '%' : 'N/A'}`);
+      setTxt('crypto-pnl', `${cPnl >= 0 ? '+' : '-'}$${Math.abs(cPnl).toFixed(2)}`);
+      setCls('crypto-pnl', cPnl > 0 ? 'good' : (cPnl < 0 ? 'bad' : ''));
+      setTxt('crypto-meta', `${cStats.trades || 0} معامله · ${cStats.trades ? cStats.win_rate + '%' : 'N/A'}`);
 
-      setTxt('tradfi-pnl', `${tPnl >= 0 ? '+' : ''}${tPnl.toFixed(2)} $`);
-      setCls('tradfi-pnl', `ticker-v num ${tPnl >= 0 ? 'good' : 'bad'}`);
-      setTxt('tradfi-meta', `${tStats.trades != null ? tStats.trades : totalTrades} ترید | WR: ${tStats.trades ? tStats.win_rate + '%' : (totalTrades ? winRate.toFixed(1) + '%' : 'N/A')}`);
+      setTxt('tradfi-pnl', `${tPnl >= 0 ? '+' : '-'}$${Math.abs(tPnl).toFixed(2)}`);
+      setCls('tradfi-pnl', tPnl >= 0 ? 'good' : 'bad');
+      setTxt('tradfi-meta', `${tStats.trades != null ? tStats.trades : totalTrades} معامله · ${tStats.trades ? tStats.win_rate + '%' : (totalTrades ? winRate.toFixed(1) + '%' : 'N/A')}`);
 
       if (theses && Object.keys(theses).length > 0) {
         updateBacktestSymbols(Object.keys(theses));
       }
 
-      const pts = (sum.equity_points && sum.equity_points.length >= 2) ? sum.equity_points : (sum.equity_curve || []);
-      const hasDrawn = renderInteractiveEquityChart(pts);
-      const chartMsg = $('chart-empty-msg');
-      if (chartMsg) chartMsg.hidden = hasDrawn;
+      cachedEquityPoints = (sum.equity_points && sum.equity_points.length >= 2) ? sum.equity_points : (sum.equity_curve || []);
+      drawFinancialCanvas();
 
       renderPipelineAudit(theses);
       renderPositions(pos);
@@ -982,7 +1041,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
           rejBanner.hidden = false;
           rejBanner.replaceChildren();
           const strong = document.createElement('strong');
-          strong.textContent = 'آخرین وتوهای مدیریت ریسک: ';
+          strong.textContent = 'آخرین وتو: ';
           rejBanner.appendChild(strong);
           const r0 = rejections[0];
           const timeStr = r0.ts ? r0.ts.substring(11, 16) : '';
@@ -1003,17 +1062,17 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
         } else if (isRunning) {
           logsEl.textContent = 'فرآیند تریدر فعال است و در حال اتصال و اجرای چرخه معاملاتی می‌باشد...';
         } else {
-          logsEl.textContent = 'فرآیند تریدر متوقف است. برای شروع، دکمه «شروع تریدر» را در بالای صفحه فشار دهید.';
+          logsEl.textContent = 'فرآیند تریدر متوقف است. برای شروع دکمه «شروع تریدر» را بزنید.';
         }
       }
 
-      setTxt('last-update', `به‌روزرسانی: ${new Date().toLocaleTimeString('fa-IR')}`);
+      setTxt('last-update', `به‌روزرسانی ${new Date().toLocaleTimeString('fa-IR')}`);
     } catch (e) {
       console.error('Refresh loop error:', e);
       consecutiveNetErrors++;
       if (consecutiveNetErrors >= 3) {
         setTxt('connection', 'خطا در شبکه');
-        setCls('connection', 'telemetry-pill bad');
+        setCls('connection', 'meta-status bad');
       }
     }
   }
@@ -1022,7 +1081,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const btn = $('run-backtest-btn');
     btn.disabled = true;
     notice('');
-    $('bt-summary-title').textContent = 'در حال اجرای بک‌تست تاریخی و شبیه‌سازی گام‌به‌گام...';
+    $('bt-summary-title').textContent = 'در حال اجرای بک‌تست...';
     try {
       const payload = {
         symbol: $('bt-symbol').value,
@@ -1031,18 +1090,18 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       };
       const res = await api('/api/backtest/run', payload);
       $('bt-final-bal').textContent = `$${res.final_balance.toFixed(2)}`;
-      $('bt-net-pnl').textContent = `${res.net_profit >= 0 ? '+' : ''}$${res.net_profit.toFixed(2)} (${res.return_percent}%)`;
-      $('bt-net-pnl').className = `kpi-val num ${res.net_profit >= 0 ? 'good' : 'bad'}`;
-      $('bt-winrate').textContent = `${res.win_rate}% (${res.wins} برد / ${res.losses} باخت)`;
-      $('bt-trades-count').textContent = `${res.total_trades} ترید`;
+      $('bt-net-pnl').textContent = `${res.net_profit >= 0 ? '+' : '-'}$${Math.abs(res.net_profit).toFixed(2)} (${res.return_percent}%)`;
+      $('bt-net-pnl').className = res.net_profit >= 0 ? 'good' : 'bad';
+      $('bt-winrate').textContent = `${res.win_rate}% (${res.wins}/${res.losses})`;
+      $('bt-trades-count').textContent = String(res.total_trades);
       $('bt-pf-badge').textContent = `PF: ${res.profit_factor}`;
-      $('bt-summary-title').textContent = `بک‌تست ${res.symbol} روی ${res.candles_analyzed} کندل پایان یافت (${res.total_trades} معامله).`;
+      $('bt-summary-title').textContent = `بک‌تست ${res.symbol} روی ${res.candles_analyzed} کندل (${res.total_trades} معامله)`;
 
       renderSvgCurve('bt-equity-svg', 'bt-area', 'bt-line', res.equity_curve || [], payload.balance);
       renderBacktestTrades(res.trades || []);
     } catch (e) {
       notice(e.message, true);
-      $('bt-summary-title').textContent = `خطا در اجرای بک‌تست: ${e.message}`;
+      $('bt-summary-title').textContent = `خطا در بک‌تست: ${e.message}`;
     } finally {
       btn.disabled = false;
     }
@@ -1052,7 +1111,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const btn = $('run-train-btn');
     btn.disabled = true;
     notice('');
-    $('bt-summary-title').textContent = 'در حال آموزش مدل و بهینه‌سازی پارامترها...';
+    $('bt-summary-title').textContent = 'در حال بهینه‌سازی پارامترها...';
     try {
       const payload = {
         symbol: $('bt-symbol').value,
@@ -1063,12 +1122,12 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       const finBal = (payload.balance + Number(res.net_profit || 0));
       $('bt-final-bal').textContent = `$${finBal.toFixed(2)}`;
       const retP = ((Number(res.net_profit || 0) / payload.balance) * 100).toFixed(1);
-      $('bt-net-pnl').textContent = `${Number(res.net_profit || 0) >= 0 ? '+' : ''}$${Number(res.net_profit || 0).toFixed(2)} (${retP}%)`;
-      $('bt-net-pnl').className = `kpi-val num ${Number(res.net_profit || 0) >= 0 ? 'good' : 'bad'}`;
+      $('bt-net-pnl').textContent = `${Number(res.net_profit || 0) >= 0 ? '+' : '-'}$${Math.abs(Number(res.net_profit || 0)).toFixed(2)} (${retP}%)`;
+      $('bt-net-pnl').className = Number(res.net_profit || 0) >= 0 ? 'good' : 'bad';
       $('bt-winrate').textContent = `${res.win_rate}%`;
-      $('bt-trades-count').textContent = `${res.total_trades} ترید`;
+      $('bt-trades-count').textContent = String(res.total_trades);
       $('bt-pf-badge').textContent = `PF: ${res.optimized_profit_factor}`;
-      $('bt-summary-title').textContent = `آموزش ${res.symbol} پایان یافت! ضریب سود به ${res.optimized_profit_factor} ارتقا یافت (${res.total_trades} معامله).`;
+      $('bt-summary-title').textContent = `آموزش ${res.symbol} پایان یافت (PF=${res.optimized_profit_factor})`;
 
       const lBox = $('bt-lessons-box');
       const lList = $('bt-lessons-list');
@@ -1084,7 +1143,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
 
       renderSvgCurve('bt-equity-svg', 'bt-area', 'bt-line', res.equity_curve || [], payload.balance);
       renderBacktestTrades(res.trades || []);
-      notice('پارامترهای بهینه‌شده ذخیره شدند و درس‌ها در حافظه سیستم ثبت گردیدند.');
+      notice('پارامترهای بهینه‌شده ذخیره شدند.');
     } catch (e) {
       notice(e.message, true);
       $('bt-summary-title').textContent = `خطا در بهینه‌سازی: ${e.message}`;
@@ -1095,7 +1154,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
 
   $('log-copy')?.addEventListener('click', () => {
     const txt = $('process-logs').textContent;
-    navigator.clipboard.writeText(txt).then(() => notice('لاگ‌ها با موفقیت در کلیپ‌بورد کپی شدند.'));
+    navigator.clipboard.writeText(txt).then(() => notice('لاگ‌ها کپی شدند.'));
   });
   $('log-clear')?.addEventListener('click', () => {
     $('process-logs').textContent = 'نمای لاگ پاک شد.';
