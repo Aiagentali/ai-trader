@@ -31,6 +31,11 @@ def _symbol_digits(symbol: str) -> int:
     return 5
 
 
+def is_index_symbol(symbol: str) -> bool:
+    s = (symbol or "").upper()
+    return any(k in s for k in ("US30", "WS30", "DOW", "SPX", "NAS", "NDX", "DAX", "UK100")) or s.startswith("DJ")
+
+
 class QuantEngine:
     """Mathematical trading engine that generates validated trade decisions without AI."""
 
@@ -276,8 +281,8 @@ class QuantEngine:
 
         digits = _symbol_digits(symbol)
         pip = pip_size(symbol)
-        # For crypto, cap SL by ATR & max 0.8% of price rather than small forex pip cap
-        max_sl_dist = max(1.5 * entry_atr, curr_close * 0.008) if is_crypto_symbol(symbol) else (max_sl_pips * pip)
+        # For crypto & stock indices (e.g. US30), cap SL by ATR & max 0.8% of price rather than small forex pip cap
+        max_sl_dist = max(1.5 * entry_atr, curr_close * 0.008) if (is_crypto_symbol(symbol) or is_index_symbol(symbol)) else (max_sl_pips * pip)
 
         # Check Order Book (DOM) imbalance if supported by broker
         book_info = feed.get_order_book(symbol) if hasattr(feed, "get_order_book") else None

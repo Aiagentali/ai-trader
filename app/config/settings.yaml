@@ -19,8 +19,8 @@ trading:
 decision_ai:
   enabled: true            # true: optional Gemini Decision AI confirmation | false: pure quant
   model: gemini-decision-1 # Google DeepMind Decision 1 (Zero-output token, calibrated probabilities)
-  min_confidence: 60
-  fallback_on_error: true  # zero-error guarantee: seamlessly falls back to quant on network/API spikes
+  min_confidence: 65
+  fallback_on_error: false # strict gate: block trade entry & alert user if Gemini AI fails
 
 symbols:
   - EURUSD

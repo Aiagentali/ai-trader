@@ -176,7 +176,7 @@ class Agent:
                 ai_eval = self.decision_ai.evaluate_setup(decision, decision.get("market_context", {}))
                 self.repo.log_ai_request(
                     f"decision_{sym}", self.decision_ai.model, 0, 0, 0.0, sym,
-                    "error" if ai_eval.get("source") == "error_fallback" else "ok")
+                    "error" if ai_eval.get("source") in ("error_fallback", "error_blocked", "fallback_quant") else "ok")
                 stages = decision.setdefault("pipeline_stages", [])
                 if not ai_eval.get("approve", True):
                     log.info(f"{sym} | Decision AI rejected: {ai_eval.get('reason')}")
@@ -217,6 +217,16 @@ class Agent:
                 self._watch_queue[sym] = now + interval
 
             elif d in ("BUY", "SELL"):
+                if sym in open_symbols:
+                    log.info(f"{sym} | skipping duplicate {d}: position already open")
+                    self.state = AgentState.WAITING
+                    stages = decision.setdefault("pipeline_stages", [])
+                    stages.append({"key": "risk", "label": "ریسک و اسپرد", "status": "fail", "detail": "پوزیشن باز دارد"})
+                    decision["persian_reason"] = f"پوزیشن باز روی {sym} وجود دارد؛ از ورود تکراری جلوگیری شد."
+                    self.repo.save_thesis(sym, "WAIT", decision.get("market_regime", ""),
+                                          f"SKIPPED_DUPLICATE: open position exists on {sym}",
+                                          decision.get("invalidation", ""), decision)
+                    continue
                 # Nullable AI sizing is unspecified, not an executable size.
                 decision["position_size"] = decision.get("position_size") or {}
                 account = self.feed.get_account_info()

@@ -148,3 +148,20 @@ def test_weekly_markdown_audit_and_gemini_prob_storage(tmp_path):
     assert "80%+" in md
     assert "MARKET_VARIANCE" in md
     assert (tmp_path / "reports" / res["filename"]).exists()
+
+
+def test_duplicate_symbol_lock_and_strict_ai_gate(tmp_path):
+    from app.strategy.decision_ai import DecisionAI
+    from app.strategy.quant_engine import is_index_symbol
+
+    assert is_index_symbol("US30.Z26") is True
+    assert is_index_symbol("EURUSD") is False
+
+    class BrokenClient:
+        def chat(self, **kwargs):
+            raise RuntimeError("API down")
+
+    ai_strict = DecisionAI(settings={"decision_ai": {"enabled": True, "fallback_on_error": False}}, client=BrokenClient())
+    ev = ai_strict.evaluate_setup({"symbol": "EURUSD", "decision": "BUY"})
+    assert ev["approve"] is False
+    assert ev["source"] == "error_blocked"

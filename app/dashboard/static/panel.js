@@ -106,6 +106,33 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
   let hoverIndex = -1;
   let cachedTheses = {};
   let selectedSymbol = null;
+  let lastAlertedAiTs = null;
+  let aiAlertMuted = false;
+
+  function playAiAlertSound() {
+    if (aiAlertMuted) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      [660, 880, 660].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + idx * 0.16;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.15);
+      });
+    } catch (_) {
+      // Browser autoplay policy may require user interaction first
+    }
+  }
 
   const titles = {
     monitor: 'میز معاملات',
@@ -470,8 +497,8 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
         decision_ai: {
           enabled: $('cfg-ai-enabled').checked,
           model: $('cfg-ai-model').value,
-          min_confidence: parseInt($('cfg-ai-confidence').value, 10) || 60,
-          fallback_on_error: true
+          min_confidence: parseInt($('cfg-ai-confidence').value, 10) || 65,
+          fallback_on_error: false
         }
       };
       await api('/api/config/full', payload);
@@ -703,8 +730,9 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       tr.appendChild(el('td', 'num', String(r.entry_price || 'N/A')));
       tr.appendChild(el('td', 'num', `${r.stop_loss || 'N/A'} / ${r.take_profit || 'N/A'}`));
       const pnl = Number(r.profit_loss || 0);
-      const tdPnl = el('td', pnl >= 0 ? 'pill-win num' : 'pill-loss num');
-      tdPnl.appendChild(bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
+      const isOpenTrade = r.status === 'open' || r.profit_loss == null;
+      const tdPnl = el('td', isOpenTrade ? 'num' : (pnl >= 0 ? 'pill-win num' : 'pill-loss num'));
+      tdPnl.appendChild(isOpenTrade ? el('span', 'meta-text', 'جاری') : bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
       tr.appendChild(tdPnl);
       b.appendChild(tr);
     });
@@ -767,8 +795,9 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       tr.appendChild(el('td', 'num', String(trData.exit_price)));
       tr.appendChild(el('td', 'num', String(trData.lots)));
       const pnl = Number(trData.pnl || 0);
-      const tdPnl = el('td', pnl >= 0 ? 'pill-win num' : 'pill-loss num');
-      tdPnl.appendChild(bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
+      const isOpenTrade = r.status === 'open' || r.profit_loss == null;
+      const tdPnl = el('td', isOpenTrade ? 'num' : (pnl >= 0 ? 'pill-win num' : 'pill-loss num'));
+      tdPnl.appendChild(isOpenTrade ? el('span', 'meta-text', 'جاری') : bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
       tr.appendChild(tdPnl);
       const tdOutcome = el('td');
       tdOutcome.appendChild(el('span', trData.outcome === 'WIN' ? 'pill-win' : 'pill-loss', trData.outcome === 'WIN' ? 'برد' : 'باخت'));
@@ -858,8 +887,9 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       const gProb = r.gemini_prob != null ? `${r.gemini_prob}%` : '-';
       tr.appendChild(el('td', 'num', `${qConf} / ${gProb}`));
 
-      const tdPnl = el('td', pnl >= 0 ? 'pill-win num' : 'pill-loss num');
-      tdPnl.appendChild(bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
+      const isOpenTrade = r.status === 'open' || r.profit_loss == null;
+      const tdPnl = el('td', isOpenTrade ? 'num' : (pnl >= 0 ? 'pill-win num' : 'pill-loss num'));
+      tdPnl.appendChild(isOpenTrade ? el('span', 'meta-text', 'جاری') : bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
       tr.appendChild(tdPnl);
 
       const tdReason = el('td', 'reason-cell');
@@ -967,6 +997,29 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
           dbAlert.textContent = 'پایگاه داده قفل یا معیوب است. برای بازیابی اجرا کنید: python recover_db.py';
         } else {
           dbAlert.hidden = true;
+        }
+      }
+
+      const aiAlert = $('ai-alert');
+      const aiSt = overview.ai_status;
+      if (aiAlert) {
+        if (aiSt && aiSt.healthy === false) {
+          aiAlert.hidden = false;
+          aiAlert.replaceChildren();
+          const msg = el('strong', '', `هشدار فوری Gemini AI (${aiSt.model || 'decision-1'}): ارتباط با هوش مصنوعی قطع یا با خطا مواجه شده و باز شدن معامله جدید متوقف است. `);
+          const btnTest = el('button', 'btn btn-sm btn-ghost', 'بررسی در تنظیمات AI');
+          btnTest.type = 'button';
+          btnTest.addEventListener('click', () => switchMainTab('settings'));
+          const btnMute = el('button', 'btn btn-sm btn-ghost', aiAlertMuted ? 'صدا خاموش' : 'بی‌صدا');
+          btnMute.type = 'button';
+          btnMute.addEventListener('click', () => { aiAlertMuted = !aiAlertMuted; btnMute.textContent = aiAlertMuted ? 'صدا خاموش' : 'بی‌صدا'; });
+          aiAlert.append(msg, btnTest, ' ', btnMute);
+          if (aiSt.last_error_ts && aiSt.last_error_ts !== lastAlertedAiTs) {
+            lastAlertedAiTs = aiSt.last_error_ts;
+            playAiAlertSound();
+          }
+        } else {
+          aiAlert.hidden = true;
         }
       }
 

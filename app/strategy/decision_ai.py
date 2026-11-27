@@ -165,7 +165,15 @@ class DecisionAI:
             }
 
         except Exception as exc:
-            # Guarantee: Zero crash / blocking. Gracefully falls back to pure quant decision.
+            if not self.settings.get("fallback_on_error", True):
+                log.error(f"Decision AI failed ({exc}) — blocking trade (fallback_on_error=false)")
+                return {
+                    "approve": False,
+                    "confidence": 0,
+                    "reason": f"مسدود شد: خطای Gemini AI ({exc})",
+                    "source": "error_blocked"
+                }
+            # Fallback when explicitly allowed
             log.warning(f"Decision AI evaluation skipped ({exc}) — falling back smoothly to Quant decision")
             return {
                 "approve": True,
