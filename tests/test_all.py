@@ -775,12 +775,51 @@ class TestNews:
 # ─── Economic Calendar ───────────────────────────────────────────────────
 
 class TestCalendar:
-    def test_fallback_events(self):
+    def test_fetch_calendar_parses_forex_factory(self):
+        import io
+        import json
+        from unittest.mock import patch
         from app.fundamentals.calendar import fetch_calendar
-        events = fetch_calendar()
-        assert len(events) >= 1
+
+        sample = [
+            {
+                "title": "Non-Farm Employment Change",
+                "country": "USD",
+                "date": "2026-12-04T13:30:00-05:00",
+                "impact": "High",
+                "forecast": "180K",
+                "previous": "150K",
+            },
+            {
+                "title": "Minor Speech",
+                "country": "EUR",
+                "date": "2026-12-04T10:00:00+00:00",
+                "impact": "Low",
+            },
+        ]
+        raw = json.dumps(sample).encode("utf-8")
+
+        class _Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        with patch("urllib.request.urlopen", return_value=_Resp(raw)):
+            events = fetch_calendar(url="https://example.test/cal.json")
+
+        assert len(events) == 2
         assert any("USD" in e["currency"] for e in events)
         assert any(e["importance"] == "HIGH" for e in events)
+
+    def test_fetch_calendar_raises_unavailable_on_error(self):
+        import pytest
+        from unittest.mock import patch
+        from app.fundamentals.calendar import CalendarUnavailable, fetch_calendar
+
+        with patch("urllib.request.urlopen", side_effect=OSError("network down")):
+            with pytest.raises(CalendarUnavailable):
+                fetch_calendar(url="https://example.test/cal.json")
 
 
 # ─── Config ───────────────────────────────────────────────────────────────

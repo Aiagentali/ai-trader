@@ -38,8 +38,7 @@ def main():
         print_status("API Key", False, "AI_API_KEY is missing or empty in .env")
         return 1
     
-    masked_key = api_key[:6] + "..." + api_key[-4:] if len(api_key) > 10 else "***"
-    print_status("API Key loaded", True, f"Key: {masked_key} | Provider: {provider_name}")
+    print_status("API Key loaded", True, f"Key: *** (len={len(api_key)}) | Provider: {provider_name}")
     print_status("Base URL", True, base_url or "Default")
     print_status("Models", True, f"Normal: {model_normal} | Critical: {model_critical}")
     print("-" * 60)

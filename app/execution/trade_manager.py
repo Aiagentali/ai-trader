@@ -19,11 +19,26 @@ class TradeManager:
         self.execution = execution
 
     def modify_sl_tp(self, ticket: str, new_sl=None, new_tp=None) -> dict:
-        """Modify SL and/or TP on an open position."""
+        """Modify SL and/or TP on an open position (never widens SL)."""
         pos = self.repo.open_positions()
         position = next((p for p in pos if p["ticket"] == str(ticket)), None)
         if position is None:
             return {"status": "ERROR", "reason": "position_not_found"}
+
+        direction = position.get("direction")
+        old_sl = position.get("stop_loss")
+        entry = position.get("entry_price")
+        if new_sl is not None and entry is not None:
+            if direction == "BUY":
+                if new_sl >= entry and position.get("take_profit") and new_sl >= position["take_profit"]:
+                    return {"status": "ERROR", "reason": "invalid_sl_geometry"}
+                if old_sl is not None and new_sl < old_sl:
+                    return {"status": "ERROR", "reason": "refuse_widening_sl"}
+            elif direction == "SELL":
+                if new_sl <= entry and position.get("take_profit") and new_sl <= position["take_profit"]:
+                    return {"status": "ERROR", "reason": "invalid_sl_geometry"}
+                if old_sl is not None and new_sl > old_sl:
+                    return {"status": "ERROR", "reason": "refuse_widening_sl"}
 
         # For MT5 demo, delegate to real modify
         if hasattr(self.execution, 'modify_position'):
@@ -71,7 +86,7 @@ class TradeManager:
                 "position": int(ticket),
                 "price": price,
                 "deviation": 20,
-                "magic": 0,
+                "magic": 202611,
                 "comment": "ai-trader:partial_close",
                 "type_time": mt5.ORDER_TIME_GTC,
                 "type_filling": mt5.ORDER_FILLING_IOC,
@@ -82,12 +97,14 @@ class TradeManager:
                 return {"status": "ERROR", "reason": f"partial_close_failed: {err}"}
 
         # Simulation: just log
+        from app.risk.engine import get_contract_size
+        c_size = get_contract_size(symbol, self.feed)
         exit_price = tick["bid"] if position["direction"] == "BUY" else tick["ask"]
         entry = position["entry_price"]
         if position["direction"] == "BUY":
-            pnl = (exit_price - entry) * close_vol * 100_000
+            pnl = (exit_price - entry) * close_vol * c_size
         else:
-            pnl = (entry - exit_price) * close_vol * 100_000
+            pnl = (entry - exit_price) * close_vol * c_size
 
         remaining = round(volume - close_vol, 2)
 

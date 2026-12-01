@@ -9,11 +9,12 @@ import os
 import uuid
 import logging
 from datetime import datetime, timezone
-from app.risk.engine import contract_size
+from app.risk.engine import contract_size, get_contract_size
 
 log = logging.getLogger("ai-trader.execution.mt5demo")
 
 CONTRACT_SIZE = 100_000
+MAGIC_NUMBER = 202611
 
 
 class MT5DemoExecutor:
@@ -173,11 +174,20 @@ class MT5DemoExecutor:
             "sl": sl_level,
             "tp": tp_level,
             "deviation": 20,
-            "magic": 0,
+            "magic": MAGIC_NUMBER,
             "comment": f"ai-trader:{request_id}",
             "type_time": mt5.ORDER_TIME_GTC,
             "type_filling": filling_type,
         }
+
+        order_check_fn = getattr(mt5, "order_check", None)
+        if callable(order_check_fn):
+            chk = order_check_fn(req)
+            if chk is not None and getattr(chk, "retcode", 0) != 0:
+                log.error(f"order_check rejected: {chk.retcode} {getattr(chk, 'comment', '')}")
+                return {"request_id": request_id, "status": "REJECTED",
+                        "reason": f"order_check_{chk.retcode}",
+                        "comment": getattr(chk, "comment", "")}
 
         log.info(f"[MT5 DEMO] {direction} {symbol} {lots} @ {price} "
                  f"SL={sl_level} TP={tp_level or 'none'} id={request_id}")
@@ -258,7 +268,7 @@ class MT5DemoExecutor:
             "position": int(ticket),
             "price": price,
             "deviation": 20,
-            "magic": 0,
+            "magic": MAGIC_NUMBER,
             "comment": f"ai-trader:close:{reason}",
             "type_time": mt5.ORDER_TIME_GTC,
             "type_filling": mt5.ORDER_FILLING_IOC,
@@ -348,21 +358,26 @@ class MT5DemoExecutor:
             # Check if position still exists on MT5
             ticket = int(pos["ticket"])
             mt5_pos = mt5.positions_get(ticket=ticket)
-            if mt5_pos is None or len(mt5_pos) == 0:
+            if mt5_pos is None:
+                log.warning(f"positions_get returned None for ticket={ticket}; skipping check")
+                continue
+            if len(mt5_pos) == 0:
                 # Position closed by SL/TP on MT5 side
-                tick = mt5.symbol_info_tick(pos["symbol"])
-                exit_price = tick.bid if pos["direction"] == "BUY" else tick.ask
                 entry = pos["entry_price"]
                 sl = pos.get("stop_loss")
-                sym_contract = contract_size(pos["symbol"])
+                sym_contract = get_contract_size(pos["symbol"], self.feed)
                 deals_fn = getattr(mt5, "history_deals_get", None)
                 deals = deals_fn(position=ticket) if callable(deals_fn) else None
-                if deals:
-                    realized_pnl = sum(d.profit + d.swap + d.commission for d in deals if d.entry in (1, 2))
-                    pnl = realized_pnl if realized_pnl != 0 else (
-                        ((exit_price - entry) if pos["direction"] == "BUY" else (entry - exit_price)) * pos["volume"] * sym_contract
-                    )
+                exit_deals = [d for d in (deals or []) if getattr(d, "entry", None) in (1, 2)]
+                if exit_deals:
+                    pnl = sum(d.profit + d.swap + d.commission for d in exit_deals)
+                    exit_price = getattr(exit_deals[-1], "price", None) or entry
                 else:
+                    tick = mt5.symbol_info_tick(pos["symbol"])
+                    if tick is None:
+                        log.warning(f"no deals and no tick for closed ticket={ticket}; deferring")
+                        continue
+                    exit_price = tick.bid if pos["direction"] == "BUY" else tick.ask
                     pnl = ((exit_price - entry) if pos["direction"] == "BUY" else (entry - exit_price)) * pos["volume"] * sym_contract
                 risk = abs(entry - sl) * pos["volume"] * sym_contract if sl else 1
                 r_mult = round(pnl / risk, 2) if risk > 0 else 0.0

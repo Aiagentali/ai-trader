@@ -31,6 +31,11 @@ def _symbol_digits(symbol: str) -> int:
     return 5
 
 
+def is_index_symbol(symbol: str) -> bool:
+    s = (symbol or "").upper()
+    return any(k in s for k in ("US30", "WS30", "DOW", "SPX", "NAS", "NDX", "DAX", "UK100")) or s.startswith("DJ")
+
+
 class QuantEngine:
     """Mathematical trading engine that generates validated trade decisions without AI."""
 
@@ -57,7 +62,7 @@ class QuantEngine:
         analyzed_at = datetime.now(timezone.utc).isoformat()
         profile = (self.learned_profiles or {}).get(symbol, {}).get("params", {})
         adx_min = profile.get("adx_min", 18.0)
-        min_rr = profile.get("min_rr", self.min_rr)
+        min_rr = profile.get("min_rr", self.settings.get("trading", {}).get("min_rr", self.min_rr))
 
         tf_mode = self.settings.get("trading", {}).get("timeframe_mode", "standard_m15")
         if tf_mode == "scalp_m5":
@@ -86,6 +91,29 @@ class QuantEngine:
             atr_mult = 1.2
             candles_trend = feed.get_candles(symbol, trend_tf, 100) or []
             candles_entry = feed.get_candles(symbol, entry_tf, 80) or []
+
+        # Drop the currently forming live bar if its open timestamp is within the active timeframe window
+        _tf_secs = {"M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D1": 86400}
+        def _is_forming(candle, tf_name):
+            ts = candle.get("time") if isinstance(candle, dict) else None
+            if not ts:
+                return False
+            try:
+                if isinstance(ts, (int, float)):
+                    dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+                else:
+                    dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                age = (datetime.now(timezone.utc) - dt).total_seconds()
+                return 0 <= age < _tf_secs.get(tf_name, 900)
+            except Exception:
+                return False
+
+        if len(candles_trend) >= 41 and _is_forming(candles_trend[-1], trend_tf):
+            candles_trend = candles_trend[:-1]
+        if len(candles_entry) >= 36 and _is_forming(candles_entry[-1], entry_tf):
+            candles_entry = candles_entry[:-1]
 
         candle_time = _fmt_candle_ts(candles_entry[-1].get("time")) if candles_entry else ""
         stages = [
@@ -276,8 +304,8 @@ class QuantEngine:
 
         digits = _symbol_digits(symbol)
         pip = pip_size(symbol)
-        # For crypto, cap SL by ATR & max 0.8% of price rather than small forex pip cap
-        max_sl_dist = max(1.5 * entry_atr, curr_close * 0.008) if is_crypto_symbol(symbol) else (max_sl_pips * pip)
+        # For crypto & stock indices (e.g. US30), cap SL by ATR & max 0.8% of price rather than small forex pip cap
+        max_sl_dist = max(1.5 * entry_atr, curr_close * 0.008) if (is_crypto_symbol(symbol) or is_index_symbol(symbol)) else (max_sl_pips * pip)
 
         # Check Order Book (DOM) imbalance if supported by broker
         book_info = feed.get_order_book(symbol) if hasattr(feed, "get_order_book") else None
@@ -304,19 +332,20 @@ class QuantEngine:
                     if curr_close > curr_open:  # Bullish candle confirmation
                         recent_swing_low = min(lows_entry[-10:])
                         sl_dist = max(curr_close - recent_swing_low + 3 * pip, atr_mult * entry_atr)
-                        sl_dist = min(sl_dist, max_sl_dist)
-
-                        decision = "BUY"
-                        entry_price = round(entry_ema20, digits) if exec_type == "LIMIT" else tick["ask"]
-                        stop_loss = round(entry_price - sl_dist, digits)
-                        tp_val = round(entry_price + sl_dist * min_rr, digits)
-                        take_profit = [tp_val]
-                        confidence = min(88, int(65 + (entry_adx - 18) * 1.2))
-                        setup = "QUANT_BULLISH_EMA_PULLBACK"
-                        thesis = (f"{trend_tf} & {entry_tf} Uptrend confirmed. Pullback to {entry_tf} EMA20/50 rejected with bullish close. "
-                                  f"ADX={entry_adx:.1f}, RSI={entry_rsi:.1f}, DOM={imbalance:.2f}.")
-                        persian_reason = (f"ورود خرید (BUY): هم‌راستایی روند صعودی {trend_tf}/{entry_tf}، پولبک به EMA20 و بسته شدن کندل صعودی "
-                                          f"(ADX={entry_adx:.1f}، RSI={entry_rsi:.1f}، R:R={min_rr:.1f}).")
+                        if sl_dist > max_sl_dist:
+                            persian_reason = f"فاصله حد ضرر ({sl_dist:.4f}) بیش از حد مجاز ({max_sl_dist:.4f}) است؛ ورود رد شد."
+                        else:
+                            decision = "BUY"
+                            entry_price = round(entry_ema20, digits) if exec_type == "LIMIT" else tick["ask"]
+                            stop_loss = round(entry_price - sl_dist, digits)
+                            tp_val = round(entry_price + sl_dist * min_rr, digits)
+                            take_profit = [tp_val]
+                            confidence = min(88, int(65 + (entry_adx - 18) * 1.2))
+                            setup = "QUANT_BULLISH_EMA_PULLBACK"
+                            thesis = (f"{trend_tf} & {entry_tf} Uptrend confirmed. Pullback to {entry_tf} EMA20/50 rejected with bullish close. "
+                                      f"ADX={entry_adx:.1f}, RSI={entry_rsi:.1f}, DOM={imbalance:.2f}.")
+                            persian_reason = (f"ورود خرید (BUY): هم‌راستایی روند صعودی {trend_tf}/{entry_tf}، پولبک به EMA20 و بسته شدن کندل صعودی "
+                                              f"(ADX={entry_adx:.1f}، RSI={entry_rsi:.1f}، R:R={min_rr:.1f}).")
 
         # --- Rule 2: Bearish Trend Pullback ---
         elif trend == "BEARISH" and entry_ema20 and entry_ema50:
@@ -327,19 +356,20 @@ class QuantEngine:
                     if curr_close < curr_open:  # Bearish candle confirmation
                         recent_swing_high = max(highs_entry[-10:])
                         sl_dist = max(recent_swing_high - curr_close + 3 * pip, atr_mult * entry_atr)
-                        sl_dist = min(sl_dist, max_sl_dist)
-
-                        decision = "SELL"
-                        entry_price = round(entry_ema20, digits) if exec_type == "LIMIT" else tick["bid"]
-                        stop_loss = round(entry_price + sl_dist, digits)
-                        tp_val = round(entry_price - sl_dist * min_rr, digits)
-                        take_profit = [tp_val]
-                        confidence = min(88, int(65 + (entry_adx - 18) * 1.2))
-                        setup = "QUANT_BEARISH_EMA_PULLBACK"
-                        thesis = (f"{trend_tf} & {entry_tf} Downtrend confirmed. Rally to {entry_tf} EMA20/50 rejected with bearish close. "
-                                  f"ADX={entry_adx:.1f}, RSI={entry_rsi:.1f}, DOM={imbalance:.2f}.")
-                        persian_reason = (f"ورود فروش (SELL): هم‌راستایی روند نزولی {trend_tf}/{entry_tf}، پولبک به EMA20 و بسته شدن کندل نزولی "
-                                          f"(ADX={entry_adx:.1f}، RSI={entry_rsi:.1f}، R:R={min_rr:.1f}).")
+                        if sl_dist > max_sl_dist:
+                            persian_reason = f"فاصله حد ضرر ({sl_dist:.4f}) بیش از حد مجاز ({max_sl_dist:.4f}) است؛ ورود رد شد."
+                        else:
+                            decision = "SELL"
+                            entry_price = round(entry_ema20, digits) if exec_type == "LIMIT" else tick["bid"]
+                            stop_loss = round(entry_price + sl_dist, digits)
+                            tp_val = round(entry_price - sl_dist * min_rr, digits)
+                            take_profit = [tp_val]
+                            confidence = min(88, int(65 + (entry_adx - 18) * 1.2))
+                            setup = "QUANT_BEARISH_EMA_PULLBACK"
+                            thesis = (f"{trend_tf} & {entry_tf} Downtrend confirmed. Rally to {entry_tf} EMA20/50 rejected with bearish close. "
+                                      f"ADX={entry_adx:.1f}, RSI={entry_rsi:.1f}, DOM={imbalance:.2f}.")
+                            persian_reason = (f"ورود فروش (SELL): هم‌راستایی روند نزولی {trend_tf}/{entry_tf}، پولبک به EMA20 و بسته شدن کندل نزولی "
+                                              f"(ADX={entry_adx:.1f}، RSI={entry_rsi:.1f}، R:R={min_rr:.1f}).")
 
         if decision == "WAIT":
             if not persian_reason:

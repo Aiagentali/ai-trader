@@ -87,9 +87,8 @@ def main():
     print(f"[OK] Fetched {len(m15_all)} real M15 candles and {len(h1_all)} H1 candles from MT5")
 
     engine = QuantEngine(min_rr=1.8)
-    initial_balance = 30.0
     balance = initial_balance
-    lot_size = 0.01  # micro lot for $30 balance
+    lot_size = 0.01  # micro lot fallback
 
     trades = []
     active_position = None

@@ -33,8 +33,15 @@ def is_mt5_running() -> bool:
 
 def get_mt5_candles(symbol: str, count: int = 1500, use_mt5: bool = True):
     """Fetch M5, M15 and H1 candles from MT5 terminal if connected; else fallback to synthetic."""
+    m5, m15, h1, _ = get_mt5_candles_checked(symbol, count=count, use_mt5=use_mt5)
+    return m5, m15, h1
+
+
+def get_mt5_candles_checked(symbol: str, count: int = 1500, use_mt5: bool = True):
+    """Fetch M5, M15 and H1 candles; returns (m5, m15, h1, is_synthetic)."""
     if not use_mt5 or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("TESTING"):
-        return _generate_synthetic_candles(count, symbol)
+        m5, m15, h1 = _generate_synthetic_candles(count, symbol)
+        return m5, m15, h1, True
 
     if is_mt5_running():
         try:
@@ -66,14 +73,15 @@ def get_mt5_candles(symbol: str, count: int = 1500, use_mt5: bool = True):
 
                 if len(f_m5) >= 80 and len(f_m15) >= 40:
                     log.info(f"Loaded {len(f_m5)} M5 and {len(f_m15)} M15 real candles from MT5 for {symbol}")
-                    return f_m5, f_m15, f_h1
+                    return f_m5, f_m15, f_h1, False
                 elif len(f_m15) >= 80:
-                    return f_m15, f_m15, f_h1
+                    return f_m15, f_m15, f_h1, False
         except Exception as exc:
             log.warning(f"MT5 fetch failed ({exc}) — generating deterministic realistic dataset")
 
     # Fallback synthetic realistic trending candles for offline tests
-    return _generate_synthetic_candles(count, symbol)
+    m5, m15, h1 = _generate_synthetic_candles(count, symbol)
+    return m5, m15, h1, True
 
 
 def _generate_synthetic_candles(count: int, symbol: str = "EURUSD"):
@@ -151,7 +159,7 @@ class SliceFeed:
 
 
 def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: float = 30.0,
-                            custom_settings: dict = None) -> dict:
+                            custom_settings: dict = None, candles_tuple=None) -> dict:
     """Replay candles chronologically without look-ahead bias and simulate trades."""
     from app.strategy.quant_engine import QuantEngine
     from app.risk.engine import calc_position_size, pip_size, contract_size
@@ -166,7 +174,10 @@ def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: flo
     tf_mode = (custom_settings.get("trading") or {}).get("timeframe_mode", "scalp_m5")
     engine = QuantEngine(settings=custom_settings or {})
 
-    candles_m5, candles_m15, candles_h1 = get_mt5_candles(symbol, count)
+    if candles_tuple is not None:
+        candles_m5, candles_m15, candles_h1 = candles_tuple
+    else:
+        candles_m5, candles_m15, candles_h1 = get_mt5_candles(symbol, count)
     if tf_mode == "scalp_m5" and candles_m5 and len(candles_m5) >= 100:
         bars = candles_m5
         is_scalp = True
@@ -328,12 +339,39 @@ def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: flo
 
 def self_train_and_optimize(symbol: str, count: int = 2000, initial_balance: float = 30.0,
                             repo=None) -> dict:
-    """Weekend Self-Training: Walk-Forward parameter tuning and lesson extraction."""
+    """Weekend Self-Training: Walk-Forward parameter tuning with 70/30 out-of-sample gate."""
     log.info(f"Starting Self-Training Engine for {symbol} on {count} candles...")
 
-    # Grid of candidate parameters to explore
+    m5, m15, h1, is_synthetic = get_mt5_candles_checked(symbol, count=count)
+    if is_synthetic:
+        log.warning(f"Skipping profile persistence for {symbol}: only synthetic candles available")
+        res = run_backtest_simulation(
+            symbol, count=count, initial_balance=initial_balance,
+            candles_tuple=(m5, m15, h1),
+        )
+        return {
+            "symbol": symbol,
+            "status": "SKIPPED_SYNTHETIC",
+            "profiles_saved": False,
+            "best_params": {"adx_min": 18.0, "volume_ratio": 0.85, "min_rr": 1.8},
+            "baseline_profit_factor": res.get("profit_factor", 0.0),
+            "optimized_profit_factor": res.get("profit_factor", 0.0),
+            "win_rate": res.get("win_rate"),
+            "net_profit": res.get("net_profit"),
+            "max_drawdown": res.get("max_drawdown"),
+            "total_trades": res.get("total_trades"),
+            "equity_curve": res.get("equity_curve", []),
+            "lessons": ["Skipped saving learned profile: real MT5 historical candles unavailable."],
+        }
+
+    # 70/30 chronological train/test split
+    split_m5 = int(len(m5) * 0.7)
+    split_m15 = int(len(m15) * 0.7)
+    split_h1 = int(len(h1) * 0.7)
+    train_tuple = (m5[:split_m5], m15[:split_m15], h1[:split_h1])
+    test_tuple = (m5[split_m5:], m15[split_m15:], h1[split_h1:])
+
     param_grid = [
-        {"adx_min": 16.0, "volume_ratio": 0.75, "min_rr": 1.7},
         {"adx_min": 18.0, "volume_ratio": 0.85, "min_rr": 1.8},
         {"adx_min": 20.0, "volume_ratio": 0.85, "min_rr": 1.8},
         {"adx_min": 22.0, "volume_ratio": 0.90, "min_rr": 2.0},
@@ -351,15 +389,16 @@ def self_train_and_optimize(symbol: str, count: int = 2000, initial_balance: flo
                 "min_rr": p["min_rr"]
             }
         }
-        res = run_backtest_simulation(symbol, count=count, initial_balance=initial_balance, custom_settings=cfg)
-        if i == 1:
+        res = run_backtest_simulation(
+            symbol, count=count, initial_balance=initial_balance,
+            custom_settings=cfg, candles_tuple=train_tuple,
+        )
+        if i == 0:
             baseline_result = res
 
-        # Loss / Fitness Function: High Net Profit + High Profit Factor - Penalty for Drawdown
         pnl = res.get("net_profit", 0)
         pf = min(res.get("profit_factor", 1.0), 5.0)
         dd = res.get("max_drawdown_percent", 20.0)
-        # Expected value objective:
         score = (pnl * 2.0) + (pf * 10.0) - (dd * 1.5)
 
         if score > best_score and res.get("total_trades", 0) >= 8:
@@ -367,60 +406,74 @@ def self_train_and_optimize(symbol: str, count: int = 2000, initial_balance: flo
             best_params = p
             best_result = res
 
-    best_params = best_params or param_grid[1]
+    best_params = best_params or param_grid[0]
     best_result = best_result or baseline_result or {}
 
-    # Extract learned lessons
+    # Out-of-sample validation on unseen 30%
+    oos_cfg = {
+        "trading": {
+            "volume_filter": {"enabled": True, "min_volume_ratio": best_params["volume_ratio"]},
+            "min_rr": best_params["min_rr"]
+        }
+    }
+    oos_result = run_backtest_simulation(
+        symbol, count=count, initial_balance=initial_balance,
+        custom_settings=oos_cfg, candles_tuple=test_tuple,
+    )
+    train_pf = best_result.get("profit_factor", 0.0) or 0.0
+    oos_pf = oos_result.get("profit_factor", 0.0) or 0.0
+    oos_pnl = oos_result.get("net_profit", 0.0) or 0.0
+    passes_oos = (train_pf >= 1.15) and (oos_pf >= 1.15) and (oos_pnl > 0)
+
     lessons = [
-        f"On {symbol}, minimum ADX threshold tuned to {best_params['adx_min']} to eliminate chop.",
-        f"Volume confirmation ratio set to {best_params['volume_ratio']*100:.0f}% to avoid low-liquidity slippage.",
-        f"Tuned Risk-Reward profile: {best_params['min_rr']}R yielded Profit Factor {best_result.get('profit_factor', 2.0)}.",
+        f"On {symbol}, train PF={train_pf}, out-of-sample PF={oos_pf} (OOS PnL={oos_pnl}).",
     ]
 
-    # Save learned profile to disk
-    data_dir = ROOT / "data"
-    data_dir.mkdir(exist_ok=True)
-    profiles_path = data_dir / "learned_profiles.json"
-    profiles = {}
-    if profiles_path.exists():
-        try:
-            profiles = json.loads(profiles_path.read_text(encoding="utf-8"))
-        except Exception:
-            profiles = {}
-
-    profiles[symbol] = {
-        "symbol": symbol,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "params": best_params,
-        "metrics": {
-            "win_rate": best_result.get("win_rate"),
-            "profit_factor": best_result.get("profit_factor"),
-            "net_profit": best_result.get("net_profit"),
-            "max_drawdown_percent": best_result.get("max_drawdown_percent"),
-            "total_trades": best_result.get("total_trades")
-        },
-        "lessons": lessons
-    }
-    profiles_path.write_text(json.dumps(profiles, indent=2), encoding="utf-8")
-
-    # If repo provided, save reviews
-    if repo:
-        for idx, lesson in enumerate(lessons):
+    profiles_saved = False
+    if passes_oos:
+        data_dir = ROOT / "data"
+        data_dir.mkdir(exist_ok=True)
+        profiles_path = data_dir / "learned_profiles.json"
+        profiles = {}
+        if profiles_path.exists():
             try:
-                repo.save_review(f"train_{symbol}_{idx}", "VALID_WIN", lesson)
+                profiles = json.loads(profiles_path.read_text(encoding="utf-8"))
             except Exception:
-                pass
+                profiles = {}
+
+        profiles[symbol] = {
+            "symbol": symbol,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "params": best_params,
+            "metrics": {
+                "win_rate": oos_result.get("win_rate"),
+                "profit_factor": oos_pf,
+                "net_profit": oos_pnl,
+                "max_drawdown_percent": oos_result.get("max_drawdown_percent"),
+                "total_trades": oos_result.get("total_trades"),
+            },
+            "lessons": lessons
+        }
+        profiles_path.write_text(json.dumps(profiles, indent=2), encoding="utf-8")
+        profiles_saved = True
+
+    if repo:
+        try:
+            repo.log_event("trainer_run", {"symbol": symbol, "passes_oos": passes_oos, "oos_pf": oos_pf})
+        except Exception:
+            pass
 
     return {
         "symbol": symbol,
-        "status": "SUCCESS",
+        "status": "SUCCESS" if passes_oos else "REJECTED_OOS",
+        "profiles_saved": profiles_saved,
         "best_params": best_params,
-        "baseline_profit_factor": (baseline_result or {}).get("profit_factor", 1.5),
-        "optimized_profit_factor": best_result.get("profit_factor", 2.0),
-        "win_rate": best_result.get("win_rate"),
-        "net_profit": best_result.get("net_profit"),
-        "max_drawdown": best_result.get("max_drawdown"),
-        "total_trades": best_result.get("total_trades"),
-        "equity_curve": best_result.get("equity_curve", []),
+        "baseline_profit_factor": (baseline_result or {}).get("profit_factor", 0.0),
+        "optimized_profit_factor": oos_pf,
+        "win_rate": oos_result.get("win_rate"),
+        "net_profit": oos_pnl,
+        "max_drawdown": oos_result.get("max_drawdown"),
+        "total_trades": oos_result.get("total_trades"),
+        "equity_curve": oos_result.get("equity_curve", []),
         "lessons": lessons
     }

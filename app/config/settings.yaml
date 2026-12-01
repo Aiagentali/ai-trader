@@ -3,6 +3,7 @@ trading:
   engine: quant   # quant (100% mathematical, zero AI) | ai | hybrid
   timeframe_mode: scalp_m5 # scalp_m5 (M15 Trend + M5 Entry - fast scalping) | standard_m15 (H1 Trend + M15 Entry)
   use_market_watch: true   # scan & trade ONLY symbols visible in MT5 Market Watch
+  crypto_trading_enabled: true # enable or pause trading on crypto symbols (BTC, ETH, etc.)
   live_trading_enabled: false
   execution_type: market   # market | limit (post-only at EMA pullback to minimize spread)
   check_order_book: true   # check Level 2 book imbalance if supported by broker
@@ -19,8 +20,8 @@ trading:
 decision_ai:
   enabled: true            # true: optional Gemini Decision AI confirmation | false: pure quant
   model: gemini-decision-1 # Google DeepMind Decision 1 (Zero-output token, calibrated probabilities)
-  min_confidence: 60
-  fallback_on_error: true  # zero-error guarantee: seamlessly falls back to quant on network/API spikes
+  min_confidence: 65
+  fallback_on_error: false # strict gate: block trade entry & alert user if Gemini AI fails
 
 symbols:
   - EURUSD
@@ -43,6 +44,8 @@ ai:
 
 news:
   enabled: true
+  calendar_url: https://nfs.faireconomy.media/ff_calendar_thisweek.json
+  fail_closed: true
 
 execution:
   mode: mt5   # simulation (no MT5 needed) | mt5 (real MT5 demo orders in terminal) | live (blocked while live_trading_enabled=false)

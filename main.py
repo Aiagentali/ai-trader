@@ -19,7 +19,7 @@ from app.ai.client import get_provider
 from app.ai.token_budget import TokenBudgetController
 from app.risk.engine import RiskEngine
 from app.execution.engine import ExecutionEngine
-from app.fundamentals.calendar import fetch_calendar
+from app.fundamentals.calendar import CalendarUnavailable, fetch_calendar
 from app.agent.loop import Agent
 
 
@@ -71,8 +71,16 @@ def main():
     else:
         log.warning("AI_API_KEY not set — running in data-collection-only mode")
 
-    calendar = fetch_calendar()
-    repo.log_event("calendar_loaded", {"count": len(calendar)})
+    cal_url = settings.get("news", {}).get(
+        "calendar_url", "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+    )
+    try:
+        calendar = fetch_calendar(url=cal_url)
+        repo.log_event("calendar_loaded", {"count": len(calendar)})
+    except CalendarUnavailable as exc:
+        calendar = exc
+        log.warning(f"economic calendar unavailable at startup: {exc}")
+        repo.log_event("calendar_loaded", {"count": 0, "error": str(exc)})
 
     # Collect news once at startup so the agent has context
     try:

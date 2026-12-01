@@ -62,6 +62,8 @@ def _format_rejection_reason(reasons) -> str:
             parts.append("اسپرد از حد مجاز فراتر رفت")
         elif "correlated" in r_lower:
             parts.append("سقف ریسک همبستگی ارزها تکمیل شده است")
+        elif "already has open position" in r_lower:
+            parts.append("یک پوزیشن باز روی همین نماد فعال است (جلوگیری از ورود تکراری)")
         elif "survival floor" in r_lower:
             parts.append("بالانس حساب به حداقل کف ایمنی برای ترید رسیده است")
         elif "risk reward" in r_lower or "rr" in r_lower:
@@ -190,10 +192,24 @@ def api_overview():
                         "currency": acc.currency,
                         "source": "mt5_demo"
                     }
-                # Sync MT5 open positions count
+                # Sync MT5 open positions count & reconcile manually closed trades
                 mt5_p = mt5.positions_get()
                 if mt5_p is not None:
                     open_pos = mt5_p
+                    live_tickets = {str(p.ticket) for p in mt5_p}
+                    for db_tr in repo.open_trades():
+                        tid = str(db_tr["trade_id"])
+                        if tid.isdigit() and tid not in live_tickets:
+                            deals_fn = getattr(mt5, "history_deals_get", None)
+                            p_deals = deals_fn(position=int(tid)) if callable(deals_fn) else None
+                            close_deals = [d for d in (p_deals or []) if d.entry in (1, 2)]
+                            if close_deals:
+                                exit_p = close_deals[-1].price
+                                pnl_val = round(sum(d.profit + d.swap + d.commission for d in close_deals), 2)
+                                risk_amt = abs(float(db_tr["entry"]) - float(db_tr["stop_loss"])) * float(db_tr["position_size"]) or 1.0
+                                r_m = round(pnl_val / risk_amt, 2) if risk_amt > 0 else 0.0
+                                repo.close_position(tid)
+                                repo.close_trade(tid, exit_p, pnl_val, r_m, "mt5_manual_or_sl_tp_close")
                 # Sync MT5 today & total closed deals
                 now_dt = datetime.now(timezone.utc)
                 start_dt = datetime(now_dt.year, now_dt.month, now_dt.day, tzinfo=timezone.utc)
@@ -215,6 +231,23 @@ def api_overview():
     today_pnl_pct = round((today_pnl / base_capital * 100), 2)
     total_pnl_pct = round((total_pnl / base_capital * 100), 2)
 
+    ai_status = {"healthy": True, "last_error_ts": None, "model": None, "status": "ok"}
+    try:
+        last_ai = repo.conn.execute(
+            "SELECT ts, model, status FROM ai_requests ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if last_ai and (last_ai["status"] or "ok") != "ok":
+            # Only flag unhealthy if latest AI request failed today
+            if (last_ai["ts"] or "")[:10] == today:
+                ai_status = {
+                    "healthy": False,
+                    "last_error_ts": last_ai["ts"],
+                    "model": last_ai["model"],
+                    "status": last_ai["status"],
+                }
+    except Exception:
+        pass
+
     return jsonify({
         "account": acc_info,
         "today_pnl": round(today_pnl, 2),
@@ -223,6 +256,7 @@ def api_overview():
         "total_pnl_percent": total_pnl_pct,
         "open_positions": len(open_pos),
         "token_usage": token,
+        "ai_status": ai_status,
         "system_events": [{"event": e["event"], "ts": e["ts"]} for e in events],
         "recent_rejections": recent_rejections,
     })
@@ -537,15 +571,22 @@ def api_config_full():
     from flask import request
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "error": "Invalid JSON object"}), 400
+        allowed = {
+            "trading": {"timeframe_mode", "min_rr", "engine", "use_market_watch",
+                        "crypto_trading_enabled", "check_order_book",
+                        "execution_type", "volume_filter", "session_filter"},
+            "decision_ai": {"enabled", "model", "min_confidence", "timeout_sec", "fail_closed"},
+            "analysis": {"normal_interval_minutes", "watch_interval_minutes"},
+        }
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
 
-        if "trading" in data:
-            cfg.setdefault("trading", {}).update(data["trading"])
-        if "decision_ai" in data:
-            cfg.setdefault("decision_ai", {}).update(data["decision_ai"])
-        if "analysis" in data:
-            cfg.setdefault("analysis", {}).update(data["analysis"])
+        for section, keys in allowed.items():
+            if section in data and isinstance(data[section], dict):
+                filtered = {k: v for k, v in data[section].items() if k in keys}
+                cfg.setdefault(section, {}).update(filtered)
 
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             yaml.safe_dump(cfg, f, default_flow_style=False, allow_unicode=True)

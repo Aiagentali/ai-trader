@@ -3,452 +3,458 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Trader Pro · ترمینال معاملاتی</title>
+  <title>ai-trader | کنسول معاملاتی</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Vazirmatn:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📈</text></svg>">
   <script src="/static/panel.js" defer></script>
 </head>
 <body>
-  <aside>
-    <div class="brand" dir="ltr">
-      <span class="brand-mark">AT</span>
-      <div class="brand-text">
-        <span class="brand-name">ai-trader</span>
-        <span class="brand-sub">QUANT TERMINAL</span>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
+          <polyline points="16 7 22 7 22 13"></polyline>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <span class="brand-name" dir="ltr">ai-trader</span>
+        <span class="brand-sub">حساب معاملاتی متاتریدر ۵</span>
       </div>
     </div>
 
-    <nav aria-label="بخش‌های اصلی">
-      <button type="button" class="nav active" data-tab="monitor">
+    <div class="nav-section-label">بخش‌ها</div>
+    <nav class="nav-list" aria-label="بخش‌های اصلی">
+      <button type="button" class="nav-item active" data-tab="monitor">
+        <span class="nav-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+        </span>
         <span class="nav-title">میز معاملات</span>
-        <span class="nav-num">01</span>
+        <kbd class="keycap">1</kbd>
       </button>
-      <button type="button" class="nav" data-tab="settings">
-        <span class="nav-title">تنظیمات و AI</span>
-        <span class="nav-num">02</span>
+      <button type="button" class="nav-item" data-tab="settings">
+        <span class="nav-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        </span>
+        <span class="nav-title">تنظیمات و هوش مصنوعی</span>
+        <kbd class="keycap">2</kbd>
       </button>
-      <button type="button" class="nav" data-tab="backtest">
+      <button type="button" class="nav-item" data-tab="backtest">
+        <span class="nav-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        </span>
         <span class="nav-title">بک‌تست و آموزش</span>
-        <span class="nav-num">03</span>
+        <kbd class="keycap">3</kbd>
       </button>
-      <button type="button" class="nav" data-tab="debug">
-        <span class="nav-title">کنسول لاگ</span>
-        <span class="nav-num">04</span>
+      <button type="button" class="nav-item" data-tab="debug">
+        <span class="nav-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        </span>
+        <span class="nav-title">لاگ و عیب‌یابی</span>
+        <kbd class="keycap">4</kbd>
       </button>
     </nav>
 
-    <div class="sidebar-system-info">
-      <div class="terminal-meta-header">
-        <span class="terminal-status-dot" id="terminal-dot"></span>
-        <span>متاتریدر ۵</span>
+    <div class="sidebar-footer">
+      <div class="terminal-status-row">
+        <span class="status-dot" id="terminal-dot"></span>
+        <span class="terminal-label">وضعیت ترمینال</span>
+        <span class="mono-meta" id="mt5-badge">Demo</span>
       </div>
-      <div class="terminal-badges">
-        <span class="badge badge-broker" id="mt5-badge">MT5 DEMO</span>
-        <span class="badge" id="mt5-status">بررسی نشده</span>
-      </div>
-      <p id="sidebar-account-desc">در انتظار همگام‌سازی...</p>
+      <div class="terminal-sub" id="mt5-status">بررسی نشده</div>
+      <p class="sidebar-account-desc" id="sidebar-account-desc">در انتظار همگام‌سازی</p>
     </div>
   </aside>
 
-  <main>
-    <!-- Compact Top Command Bar -->
-    <header class="workstation-header">
-      <div class="header-titles">
-        <span class="eyebrow" id="header-eyebrow">METATRADER 5 / QUANT + GEMINI DECISION</span>
-        <h1 id="page-title">میز معاملات و پایش سیستم</h1>
+  <main class="workspace">
+    <header class="topbar">
+      <div class="topbar-title-group">
+        <h1 id="page-title">میز معاملات</h1>
+        <span class="topbar-sub" id="header-eyebrow">اتصال مستقیم متاتریدر ۵</span>
       </div>
 
-      <div class="header-controls">
-        <span id="memory-label" class="telemetry-pill">RAM: N/A</span>
-        <span id="connection" class="telemetry-pill">آماده</span>
-        <button type="button" id="export-weekly-btn" class="btn btn-sm">گزارش هفتگی MD</button>
-        <button type="button" id="start-agent" class="btn btn-exec">شروع تریدر</button>
-        <button type="button" id="stop-agent" class="btn btn-halt" disabled>توقف</button>
-        <button type="button" id="refresh" class="btn btn-icon" aria-label="تازه‌سازی" title="تازه‌سازی">↻</button>
+      <div class="topbar-actions">
+        <span id="memory-label" class="meta-text" dir="ltr">RAM: N/A</span>
+        <span id="connection" class="meta-status">آماده</span>
+        <div class="divider-v" aria-hidden="true"></div>
+        <button type="button" id="export-weekly-btn" class="btn btn-ghost">گزارش هفتگی</button>
+        <button type="button" id="start-agent" class="btn btn-primary">شروع تریدر</button>
+        <button type="button" id="stop-agent" class="btn btn-danger" disabled>توقف</button>
+        <button type="button" id="refresh" class="btn btn-icon" aria-label="تازه‌سازی" title="تازه‌سازی">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
       </div>
     </header>
 
     <div id="notice" role="status" aria-live="polite" hidden></div>
-    <div id="ai-alert" class="alert-box alert-warning" role="alert" hidden></div>
-    <div id="db-alert" class="alert-box alert-danger" role="alert" hidden></div>
+    <div id="ai-alert" class="banner banner-warn" role="alert" hidden></div>
+    <div id="db-alert" class="banner banner-err" role="alert" hidden></div>
 
-    <!-- Unified Account & Asset Ticker Strip -->
-    <section class="ticker-bar" aria-label="نوار وضعیت حساب">
-      <div class="ticker-cell">
-        <span class="ticker-k">فرآیند</span>
-        <strong class="ticker-v" id="process-state">متوقف</strong>
-        <small id="process-detail">آماده</small>
+    <!-- Compact Metrics Strip (Numbers Only, Tabular, Logical Alignment) -->
+    <section class="stat-strip" aria-label="خلاصه حساب">
+      <div class="stat-item">
+        <span class="stat-label">فرآیند ربات</span>
+        <strong class="stat-val" id="process-state">متوقف</strong>
+        <span class="stat-meta" id="process-detail">آماده</span>
       </div>
-      <div class="ticker-cell">
-        <span class="ticker-k">بالانس / اکوئیتی</span>
-        <strong class="ticker-v num" id="live-balance">$0.00</strong>
-        <small class="num" id="live-equity">Eq: $0.00</small>
+      <div class="stat-item">
+        <span class="stat-label">بالانس حساب</span>
+        <strong class="stat-val num"><bdi dir="ltr" id="live-balance">$0.00</bdi></strong>
+        <span class="stat-meta num"><bdi dir="ltr" id="live-equity">Eq: $0.00</bdi></span>
       </div>
-      <div class="ticker-cell">
-        <span class="ticker-k">سود امروز</span>
-        <strong class="ticker-v num" id="today-pnl">+0.00 $</strong>
-        <small class="num" id="today-pnl-pct">0.0%</small>
+      <div class="stat-item">
+        <span class="stat-label">سود امروز</span>
+        <strong class="stat-val num"><bdi dir="ltr" id="today-pnl">+$0.00</bdi></strong>
+        <span class="stat-meta num"><bdi dir="ltr" id="today-pnl-pct">0.0%</bdi></span>
       </div>
-      <div class="ticker-cell">
-        <span class="ticker-k">سود کل</span>
-        <strong class="ticker-v num" id="total-pnl">+0.00 $</strong>
-        <small class="num" id="total-pnl-pct">0.0%</small>
+      <div class="stat-item">
+        <span class="stat-label">سود کل تحقق‌یافته</span>
+        <strong class="stat-val num"><bdi dir="ltr" id="total-pnl">+$0.00</bdi></strong>
+        <span class="stat-meta num"><bdi dir="ltr" id="total-pnl-pct">0.0%</bdi></span>
       </div>
-      <div class="ticker-cell ticker-crypto">
-        <span class="ticker-k">CRYPTO (24/7)</span>
-        <strong class="ticker-v num" id="crypto-pnl">+0.00 $</strong>
-        <small class="num" id="crypto-meta">0 ترید | WR: N/A</small>
+      <div class="stat-item">
+        <span class="stat-label">کریپتو (۲۴/۷)</span>
+        <strong class="stat-val num"><bdi dir="ltr" id="crypto-pnl">+$0.00</bdi></strong>
+        <span class="stat-meta num" id="crypto-meta">0 معامله</span>
       </div>
-      <div class="ticker-cell ticker-tradfi">
-        <span class="ticker-k">TRADFI (FX/GOLD)</span>
-        <strong class="ticker-v num" id="tradfi-pnl">+0.00 $</strong>
-        <small class="num" id="tradfi-meta">0 ترید | WR: N/A</small>
+      <div class="stat-item">
+        <span class="stat-label">فارکس و طلا</span>
+        <strong class="stat-val num"><bdi dir="ltr" id="tradfi-pnl">+$0.00</bdi></strong>
+        <span class="stat-meta num" id="tradfi-meta">0 معامله</span>
       </div>
-      <div class="ticker-cell">
-        <span class="ticker-k">باز / وین‌ریت</span>
-        <strong class="ticker-v num" id="open-pos">0</strong>
-        <small class="num" id="winrate-badge">WR: 0%</small>
+      <div class="stat-item">
+        <span class="stat-label">پوزیشن باز</span>
+        <strong class="stat-val num"><bdi dir="ltr" id="open-pos">0</bdi></strong>
+        <span class="stat-meta num" id="winrate-badge">نرخ برد: 0%</span>
       </div>
     </section>
 
-    <!-- TAB 1: QUANTCONNECT + OPENTERMINAL WORKSPACE -->
+    <!-- TAB 1: TERMINAL WORKSPACE -->
     <section id="monitor" class="tab-pane">
-      <!-- Main Split Workspace: Chart (60%) + Master-Detail Watchlist (40%) -->
-      <div class="workspace-split">
-        <!-- Left/Main: Interactive Equity / Drawdown Chart -->
-        <article class="panel-box chart-panel">
-          <div class="panel-box-header">
-            <div class="chart-mode-tabs" role="tablist" aria-label="حالت نمودار">
-              <button type="button" class="chart-mode-btn active" id="chart-mode-pnl" data-mode="pnl">منحنی سود ($)</button>
-              <button type="button" class="chart-mode-btn" id="chart-mode-dd" data-mode="dd">افت سرمایه (DD)</button>
+      <div class="split-grid">
+        <!-- Main Interactive HiDPI Canvas Chart -->
+        <article class="panel chart-surface">
+          <div class="panel-head">
+            <div class="segmented" role="tablist" aria-label="حالت نمودار">
+              <button type="button" class="seg-btn active" id="chart-mode-pnl" data-mode="pnl">منحنی سود</button>
+              <button type="button" class="seg-btn" id="chart-mode-dd" data-mode="dd">افت سرمایه</button>
             </div>
-            <div class="chart-kpis">
-              <span class="chart-kpi-pill"><small>WR:</small> <strong id="kpi-winrate" class="num">N/A</strong></span>
-              <span class="chart-kpi-pill"><small>PF:</small> <strong id="kpi-pf" class="num">N/A</strong></span>
-              <span class="chart-kpi-pill"><small>Sharpe:</small> <strong id="kpi-sharpe" class="num">N/A</strong></span>
-              <span class="chart-kpi-pill"><small>Exp:</small> <strong id="kpi-exp" class="num">$0.00</strong></span>
-              <span class="chart-kpi-pill"><small>Max DD:</small> <strong id="kpi-dd" class="num">$0.00</strong></span>
+            <div class="inline-metrics">
+              <span>نرخ برد <bdi dir="ltr" class="num" id="kpi-winrate">N/A</bdi></span>
+              <span>ضریب سود <bdi dir="ltr" class="num" id="kpi-pf">N/A</bdi></span>
+              <span>شارپ <bdi dir="ltr" class="num" id="kpi-sharpe">N/A</bdi></span>
+              <span>میانگین <bdi dir="ltr" class="num" id="kpi-exp">$0.00</bdi></span>
+              <span>حداکثر افت <bdi dir="ltr" class="num" id="kpi-dd">$0.00</bdi></span>
             </div>
           </div>
 
-          <div class="chart-viewport" id="equity-chart-wrap">
-            <svg id="equity-svg" viewBox="0 0 860 220" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="equity-grad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
-                  <stop offset="100%" stop-color="#10b981" stop-opacity="0.0"/>
-                </linearGradient>
-              </defs>
-              <g id="chart-grid"></g>
-              <g id="chart-zero-line"></g>
-              <path id="equity-area" fill="url(#equity-grad)" d="" />
-              <path id="equity-line" fill="none" stroke="#10b981" stroke-width="2" d="" />
-              <g id="chart-labels"></g>
-              <g id="chart-dots"></g>
-              <line id="chart-crosshair-x" class="crosshair-line" x1="0" y1="0" x2="0" y2="200" hidden />
-            </svg>
-            <div id="chart-tooltip" class="chart-tooltip" hidden></div>
-            <div id="chart-empty-msg" class="empty-state">هنوز معامله بسته‌شده‌ای برای ترسیم نمودار ثبت نشده است.</div>
+          <div class="canvas-stage" id="equity-chart-wrap">
+            <canvas id="equity-canvas"></canvas>
+            <div id="chart-readout" class="chart-readout num" dir="ltr" hidden></div>
+            <div id="chart-empty-msg" class="empty-overlay">هنوز معامله بسته‌شده‌ای برای رسم نمودار وجود ندارد</div>
           </div>
         </article>
 
-        <!-- Right: Master-Detail Watchlist & Pipeline Inspector -->
-        <article class="panel-box watchlist-panel" id="non-entry-card">
-          <div class="panel-box-header">
-            <h2 class="panel-title">واچ‌لیست و ماتریس پایپ‌لاین</h2>
-            <span class="badge" id="rejections-count-badge">0 وتو</span>
+        <!-- Master-Detail Watchlist & Pipeline -->
+        <article class="panel watchlist-surface" id="non-entry-card">
+          <div class="panel-head">
+            <h2 class="panel-title">واچ‌لیست و فیلترها</h2>
+            <span class="meta-text num" id="rejections-count-badge">0 وتو</span>
           </div>
-          <div id="rejections-banner" class="alert-box alert-warning" hidden></div>
-          <div id="pipeline-audit-table" class="table-container watchlist-scroll"></div>
-          <div id="symbol-inspector" class="symbol-inspector">
-            <div class="inspector-empty">روی هر نماد کلیک کنید تا جزئیات کامل کندل، فیلترها و دلیل ورود/عدم ورود نمایش داده شود.</div>
+          <div id="rejections-banner" class="banner banner-warn" hidden></div>
+          <div id="pipeline-audit-table" class="table-wrap watchlist-scroll"></div>
+          <div id="symbol-inspector" class="inspector-box">
+            <div class="inspector-placeholder">برای مشاهده وضعیت کندل، مراحل فیلتر و دلیل ورود روی یک نماد کلیک کنید</div>
           </div>
         </article>
       </div>
 
-      <!-- Bottom Tabbed Dock (QuantConnect / TradingView style) -->
-      <article class="panel-box dock-panel">
-        <div class="dock-header">
-          <div class="dock-tabs" role="tablist" aria-label="پنل جزئیات معاملات">
-            <button type="button" class="dock-tab active" data-dock="dock-trades">تاریخچه معاملات و دلایل</button>
-            <button type="button" class="dock-tab" data-dock="dock-positions">پوزیشن‌های باز (<span id="pos-count-badge">0</span>)</button>
-            <button type="button" class="dock-tab" data-dock="dock-losses">کالبدشکافی ضررها (<span id="loss-audit-badge">0</span>)</button>
-            <button type="button" class="dock-tab" data-dock="dock-weekly">گزارش هفتگی MD</button>
+      <!-- Bottom Tabbed Dock -->
+      <article class="panel dock-surface">
+        <div class="dock-head">
+          <div class="dock-tabs" role="tablist" aria-label="جداول معاملات">
+            <button type="button" class="dock-tab active" data-dock="dock-trades">معاملات و دلایل</button>
+            <button type="button" class="dock-tab" data-dock="dock-positions">پوزیشن‌های باز (<bdi dir="ltr" id="pos-count-badge">0</bdi>)</button>
+            <button type="button" class="dock-tab" data-dock="dock-losses">کالبدشکافی ضررها (<bdi dir="ltr" id="loss-audit-badge">0</bdi>)</button>
+            <button type="button" class="dock-tab" data-dock="dock-weekly">گزارش هفتگی</button>
           </div>
-          <div class="filter-btn-group" id="trades-filter-bar" role="tablist" aria-label="فیلتر کلاس دارایی">
-            <button type="button" class="trade-tab-btn active" id="filter-all-btn" data-filter="all">همه (<span id="count-all">0</span>)</button>
-            <button type="button" class="trade-tab-btn" id="filter-crypto-btn" data-filter="crypto">کریپتو (<span id="count-crypto">0</span>)</button>
-            <button type="button" class="trade-tab-btn" id="filter-tradfi-btn" data-filter="tradfi">فارکس و طلا (<span id="count-tradfi">0</span>)</button>
+          <div class="segmented" id="trades-filter-bar" role="tablist" aria-label="فیلتر بازار">
+            <button type="button" class="seg-btn trade-tab-btn active" id="filter-all-btn" data-filter="all">همه (<bdi dir="ltr" id="count-all">0</bdi>)</button>
+            <button type="button" class="seg-btn trade-tab-btn" id="filter-crypto-btn" data-filter="crypto">کریپتو (<bdi dir="ltr" id="count-crypto">0</bdi>)</button>
+            <button type="button" class="seg-btn trade-tab-btn" id="filter-tradfi-btn" data-filter="tradfi">فارکس و طلا (<bdi dir="ltr" id="count-tradfi">0</bdi>)</button>
           </div>
         </div>
 
         <div id="dock-trades" class="dock-pane">
-          <div id="trades" class="table-container dock-table-scroll"></div>
+          <div id="trades" class="table-wrap dock-scroll"></div>
         </div>
         <div id="dock-positions" class="dock-pane" hidden>
-          <div id="positions" class="table-container dock-table-scroll"></div>
+          <div id="positions" class="table-wrap dock-scroll"></div>
         </div>
         <div id="dock-losses" class="dock-pane" hidden>
-          <div id="loss-audits-view" class="table-container dock-table-scroll"></div>
+          <div id="loss-audits-view" class="table-wrap dock-scroll"></div>
         </div>
         <div id="dock-weekly" class="dock-pane" hidden>
-          <div class="weekly-toolbar">
-            <span id="weekly-path-label" class="num">reports/weekly.md</span>
-            <button type="button" id="refresh-weekly-btn" class="btn btn-sm">تولید / به‌روزرسانی گزارش هفتگی</button>
+          <div class="weekly-bar">
+            <span id="weekly-path-label" class="meta-text num" dir="ltr">reports/weekly.md</span>
+            <button type="button" id="refresh-weekly-btn" class="btn btn-ghost btn-sm">به‌روزرسانی گزارش</button>
           </div>
-          <pre id="weekly-md-preview" class="terminal-screen" style="height: 220px;">برای تولید گزارش ممیزی هفتگی دکمه بالا را بزنید.</pre>
+          <pre id="weekly-md-preview" class="code-surface">برای تولید گزارش ممیزی هفتگی دکمه بالا را بزنید</pre>
         </div>
       </article>
     </section>
 
-    <!-- TAB 2: SYSTEM & STRATEGY SETTINGS -->
+    <!-- TAB 2: SETTINGS & AI -->
     <section id="settings" class="tab-pane" hidden>
-      <div class="grid-dual-columns">
-        <article class="panel-box">
-          <div class="panel-box-header">
-            <h2 class="panel-title">مدیریت ریسک و پارامترهای استراتژی</h2>
-            <span class="badge">Real Demo</span>
+      <div class="two-col-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">استراتژی و مدیریت ریسک</h2>
+            <span class="meta-text">حساب دمو</span>
           </div>
 
-          <form id="strategy-settings" autocomplete="off" class="form-flow">
-            <div class="form-field">
+          <form id="strategy-settings" autocomplete="off" class="form-stack">
+            <div class="field">
               <label for="cfg-engine">موتور تصمیم‌گیری</label>
-              <select id="cfg-engine" name="engine" class="form-select">
-                <option value="quant">کوانت محض (ریاضیاتی ۱۰۰٪: بدون نیاز به AI)</option>
-                <option value="hybrid">هیبرید هوشمند (کوانت + تاییدیه Gemini Decision 1)</option>
+              <select id="cfg-engine" name="engine" class="input-ctrl">
+                <option value="quant">کوانت محض (ریاضیاتی ۱۰۰٪)</option>
+                <option value="hybrid">هیبرید (کوانت + تاییدیه Gemini Decision 1)</option>
               </select>
             </div>
 
-            <div class="form-field">
+            <div class="field">
               <label for="cfg-tf-mode">تایم‌فریم معاملاتی</label>
-              <select id="cfg-tf-mode" name="timeframe_mode" class="form-select">
-                <option value="scalp_m5">اسکلپ M5 (روند M15 + ورود M5)</option>
-                <option value="standard_m15">اینترادی M15 (روند H1 + ورود M15)</option>
+              <select id="cfg-tf-mode" name="timeframe_mode" class="input-ctrl">
+                <option value="scalp_m5">اسکلپ M5 (روند M15 و ورود M5)</option>
+                <option value="standard_m15">اینترادی M15 (روند H1 و ورود M15)</option>
               </select>
             </div>
 
-            <div class="form-field">
-              <label for="cfg-exec-type">نوع سفارش</label>
-              <select id="cfg-exec-type" name="execution_type" class="form-select">
-                <option value="market">ورود آنی (Market Order)</option>
-                <option value="limit">سفارش پولبک (Limit Order)</option>
+            <div class="field">
+              <label for="cfg-exec-type">نحوه ارسال سفارش</label>
+              <select id="cfg-exec-type" name="execution_type" class="input-ctrl">
+                <option value="market">سفارش آنی مارکت</option>
+                <option value="limit">سفارش پولبک لیمیت</option>
               </select>
             </div>
 
-            <div class="form-toggle-tile">
-              <div class="tile-meta">
-                <label for="cfg-use-mw" class="tile-title">پایش مستقیم Market Watch متاتریدر</label>
-                <span class="tile-desc">خوانش خودکار نمادهای فعال در پنجره دیدبان متاتریدر ۵</span>
-              </div>
-              <input type="checkbox" id="cfg-use-mw" name="use_market_watch" class="form-checkbox" checked>
-            </div>
+            <label class="switch-row" for="cfg-use-mw">
+              <span>
+                <strong>پایش خودکار Market Watch</strong>
+                <small>خوانش مستقیم نمادهای فعال در دیدبان متاتریدر ۵</small>
+              </span>
+              <input type="checkbox" id="cfg-use-mw" name="use_market_watch" class="chk-ctrl" checked>
+            </label>
 
-            <div class="form-toggle-tile">
-              <div class="tile-meta">
-                <label for="cfg-vol-filter" class="tile-title">فیلتر حجم (Volume Filter)</label>
-                <span class="tile-desc">تایید حجم بالاتر از میانگین ۲۰ کندل گذشته</span>
-              </div>
-              <input type="checkbox" id="cfg-vol-filter" name="volume_filter" class="form-checkbox" checked>
-            </div>
+            <label class="switch-row" for="cfg-crypto-enabled">
+              <span>
+                <strong>ترید رمز ارزها (Crypto)</strong>
+                <small>خاموش یا روشن کردن ورود معامله روی نمادهای کریپتو (BTC، ETH و ...)</small>
+              </span>
+              <input type="checkbox" id="cfg-crypto-enabled" name="crypto_trading_enabled" class="chk-ctrl" checked>
+            </label>
 
-            <div class="form-toggle-tile">
-              <div class="tile-meta">
-                <label for="cfg-session-filter" class="tile-title">فیلتر سشن‌های لندن و نیویورک (فقط TradFi)</label>
-                <span class="tile-desc">محدود کردن فارکس به ساعات پرنقدینگی (کریپتو همیشه ۲۴/۷ آزاد است)</span>
-              </div>
-              <input type="checkbox" id="cfg-session-filter" name="session_filter" class="form-checkbox">
-            </div>
+            <label class="switch-row" for="cfg-vol-filter">
+              <span>
+                <strong>فیلتر تاییدیه حجم</strong>
+                <small>ورود فقط در کندل‌های با حجم بالاتر از میانگین ۲۰ کندل</small>
+              </span>
+              <input type="checkbox" id="cfg-vol-filter" name="volume_filter" class="chk-ctrl" checked>
+            </label>
 
-            <div class="form-toggle-tile">
-              <div class="tile-meta">
-                <label for="cfg-order-book" class="tile-title">فیلتر عمق دفتر سفارشات (Order Book)</label>
-                <span class="tile-desc">بررسی برتری صف خریداران یا فروشندگان پیش از ورود</span>
-              </div>
-              <input type="checkbox" id="cfg-order-book" name="check_order_book" class="form-checkbox" checked>
-            </div>
+            <label class="switch-row" for="cfg-session-filter">
+              <span>
+                <strong>فیلتر سشن لندن و نیویورک</strong>
+                <small>محدود به ساعات نقدینگی برای فارکس (کریپتو همیشه فعال است)</small>
+              </span>
+              <input type="checkbox" id="cfg-session-filter" name="session_filter" class="chk-ctrl">
+            </label>
 
-            <div class="form-actions">
+            <label class="switch-row" for="cfg-order-book">
+              <span>
+                <strong>فیلتر عمق دفتر سفارشات</strong>
+                <small>بررسی توازن صف خریداران و فروشندگان پیش از ورود</small>
+              </span>
+              <input type="checkbox" id="cfg-order-book" name="check_order_book" class="chk-ctrl" checked>
+            </label>
+
+            <div class="form-footer">
               <button type="button" class="btn btn-primary" id="save-strategy-btn">ذخیره تنظیمات استراتژی</button>
             </div>
           </form>
         </article>
 
-        <article class="panel-box">
-          <div class="panel-box-header">
-            <h2 class="panel-title">هوش مصنوعی تصمیم‌گیر (Decision AI)</h2>
-            <span id="decision-ai-badge" class="badge">فعال</span>
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">تنظیمات Gemini Decision AI</h2>
+            <span id="decision-ai-badge" class="meta-text">فعال</span>
           </div>
 
-          <form id="ai-settings" autocomplete="off" class="form-flow">
-            <input type="hidden" name="base_url" value="https://generativelanguage.googleapis.com">
+          <form id="ai-settings" autocomplete="off" class="form-stack">
+            <input type="hidden" name="base_url" value="https://generativelanguage.googleapis.com/v1beta">
             <input type="hidden" name="model_normal" value="gemini-decision-1">
             <input type="hidden" name="model_watch" value="gemini-decision-1">
             <input type="hidden" name="model_critical" value="gemini-decision-1">
 
-            <div class="form-toggle-tile">
-              <div class="tile-meta">
-                <label for="cfg-ai-enabled" class="tile-title">فعال‌سازی هوش مصنوعی تصمیم‌گیر</label>
-                <span class="tile-desc">در حالت غیرفعال، ربات ۱۰۰٪ با منطق کوانت کار می‌کند</span>
-              </div>
-              <input type="checkbox" id="cfg-ai-enabled" name="decision_ai_enabled" class="form-checkbox" checked>
-            </div>
+            <label class="switch-row" for="cfg-ai-enabled">
+              <span>
+                <strong>فعال‌سازی Decision AI</strong>
+                <small>در صورت غیرفعال بودن، ربات تنها با منطق کوانت کار می‌کند</small>
+              </span>
+              <input type="checkbox" id="cfg-ai-enabled" name="decision_ai_enabled" class="chk-ctrl" checked>
+            </label>
 
-            <div class="form-field">
-              <label for="cfg-ai-model">مدل هوش مصنوعی</label>
-              <select id="cfg-ai-model" name="decision_ai_model" class="form-select">
-                <option value="gemini-decision-1">Google DeepMind Gemini Decision 1</option>
-                <option value="gemini-flash-lite-latest">Google Gemini Flash Lite</option>
+            <div class="field">
+              <label for="cfg-ai-model">مدل فعال</label>
+              <select id="cfg-ai-model" name="decision_ai_model" class="input-ctrl">
+                <option value="gemini-decision-1">Gemini Decision 1</option>
+                <option value="gemini-flash-lite-latest">Gemini Flash Lite</option>
               </select>
             </div>
 
-            <div class="form-field">
-              <label for="cfg-ai-confidence">حداقل اطمینان تایید (Confidence %)</label>
-              <input type="number" id="cfg-ai-confidence" name="decision_ai_confidence" class="form-input" min="50" max="95" value="60">
+            <div class="field">
+              <label for="cfg-ai-confidence">حداقل آستانه تایید (درصد)</label>
+              <input type="number" id="cfg-ai-confidence" name="decision_ai_confidence" class="input-ctrl num" dir="ltr" min="50" max="95" value="65">
             </div>
 
-            <div class="form-field">
-              <label for="cfg-api-key">کلید دسترسی گوگل (AI Studio Key)</label>
-              <input id="cfg-api-key" name="api_key" dir="ltr" type="password" class="form-input" placeholder="AQ.Ab8RN... (خالی بگذارید تا حفظ شود)">
+            <div class="field">
+              <label for="cfg-api-key">کلید API گوگل</label>
+              <input id="cfg-api-key" name="api_key" dir="ltr" type="password" class="input-ctrl" placeholder="خالی بگذارید تا کلید فعلی حفظ شود">
             </div>
 
-            <div class="form-actions">
+            <div class="form-footer">
               <button type="button" class="btn btn-primary" id="save-ai-btn">ذخیره تنظیمات AI</button>
-              <button type="button" class="btn btn-secondary" id="test-ai">تست اتصال AI</button>
+              <button type="button" class="btn btn-ghost" id="test-ai">تست اتصال AI</button>
             </div>
-            <pre id="ai-test-result" class="console-output" dir="ltr">آماده تست ارتباط با سرور گوگل.</pre>
+            <pre id="ai-test-result" class="code-surface code-sm" dir="ltr">آماده تست اتصال</pre>
           </form>
         </article>
       </div>
     </section>
 
-    <!-- TAB 3: BACKTEST & SELF-TRAINING -->
+    <!-- TAB 3: BACKTEST & TRAINING -->
     <section id="backtest" class="tab-pane" hidden>
-      <div class="grid-dual-columns">
-        <article class="panel-box">
-          <div class="panel-box-header">
-            <h2 class="panel-title">شبیه‌ساز تاریخی و خودآموزی (Walk-Forward)</h2>
-            <span class="badge">Backtester</span>
+      <div class="two-col-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">شبیه‌ساز تاریخی و خودآموزی</h2>
+            <span class="meta-text">Walk-Forward</span>
           </div>
 
-          <form id="backtest-form" class="form-flow">
-            <div class="grid-form-split">
-              <div class="form-field">
-                <label for="bt-symbol">نماد معاملاتی (از واچ‌لیست)</label>
-                <select id="bt-symbol" class="form-select">
+          <form id="backtest-form" class="form-stack">
+            <div class="field-pair">
+              <div class="field">
+                <label for="bt-symbol">نماد معاملاتی</label>
+                <select id="bt-symbol" class="input-ctrl">
                   <option value="EURUSD">EURUSD</option>
                   <option value="XAUUSD">XAUUSD</option>
                   <option value="BTCUSD">BTCUSD</option>
                 </select>
               </div>
-
-              <div class="form-field">
-                <label for="bt-count">تعداد کندل‌های M15</label>
-                <select id="bt-count" class="form-select">
-                  <option value="500">۵۰۰ کندل (~۵ روز)</option>
-                  <option value="1000">۱,۰۰۰ کندل (~۱۰ روز)</option>
-                  <option value="2000" selected>۲,۰۰۰ کندل (~۲۰ روز)</option>
-                  <option value="3000">۳,۰۰۰ کندل (~۱ ماه)</option>
+              <div class="field">
+                <label for="bt-count">تعداد کندل M15</label>
+                <select id="bt-count" class="input-ctrl">
+                  <option value="500">500 کندل</option>
+                  <option value="1000">1000 کندل</option>
+                  <option value="2000" selected>2000 کندل</option>
+                  <option value="3000">3000 کندل</option>
                 </select>
               </div>
             </div>
 
-            <div class="form-field">
-              <label for="bt-balance">بالانس اولیه فرضی ($)</label>
-              <input type="number" id="bt-balance" class="form-input" value="30.0" min="10" step="5">
+            <div class="field">
+              <label for="bt-balance">بالانس اولیه فرضی (دلار)</label>
+              <input type="number" id="bt-balance" class="input-ctrl num" dir="ltr" value="30.0" min="10" step="5">
             </div>
 
-            <div class="form-actions">
-              <button type="button" class="btn btn-primary" id="run-backtest-btn">اجرای بک‌تست تاریخی</button>
-              <button type="button" class="btn btn-accent" id="run-train-btn">شروع یادگیری و بهینه‌سازی</button>
+            <div class="form-footer">
+              <button type="button" class="btn btn-primary" id="run-backtest-btn">اجرای بک‌تست</button>
+              <button type="button" class="btn btn-ghost" id="run-train-btn">بهینه‌سازی پارامترها</button>
             </div>
           </form>
         </article>
 
-        <article class="panel-box">
-          <div class="panel-box-header">
+        <article class="panel">
+          <div class="panel-head">
             <div>
               <h2 class="panel-title">نتایج شبیه‌سازی</h2>
-              <span class="panel-subtitle" id="bt-summary-title">هنوز بک‌تستی اجرا نشده است.</span>
+              <span class="meta-text" id="bt-summary-title">هنوز بک‌تستی اجرا نشده است</span>
             </div>
-            <span id="bt-pf-badge" class="badge">N/A</span>
+            <span id="bt-pf-badge" class="meta-text num" dir="ltr">PF: N/A</span>
           </div>
 
-          <div class="kpi-ribbon mini-ribbon">
-            <div class="kpi-cell"><span class="kpi-label">بالانس نهایی</span><div class="kpi-val num" id="bt-final-bal">N/A</div></div>
-            <div class="kpi-cell"><span class="kpi-label">سود خالص</span><div class="kpi-val num" id="bt-net-pnl">N/A</div></div>
-            <div class="kpi-cell"><span class="kpi-label">وین‌ریت</span><div class="kpi-val num" id="bt-winrate">N/A</div></div>
-            <div class="kpi-cell"><span class="kpi-label">معاملات</span><div class="kpi-val num" id="bt-trades-count">N/A</div></div>
+          <div class="mini-stats">
+            <div class="stat-item"><span class="stat-label">بالانس نهایی</span><strong class="stat-val num"><bdi dir="ltr" id="bt-final-bal">N/A</bdi></strong></div>
+            <div class="stat-item"><span class="stat-label">سود خالص</span><strong class="stat-val num"><bdi dir="ltr" id="bt-net-pnl">N/A</bdi></strong></div>
+            <div class="stat-item"><span class="stat-label">نرخ برد</span><strong class="stat-val num"><bdi dir="ltr" id="bt-winrate">N/A</bdi></strong></div>
+            <div class="stat-item"><span class="stat-label">تعداد معامله</span><strong class="stat-val num"><bdi dir="ltr" id="bt-trades-count">N/A</bdi></strong></div>
           </div>
 
-          <div class="chart-viewport chart-viewport-mini">
+          <div class="canvas-stage canvas-mini">
             <svg id="bt-equity-svg" viewBox="0 0 600 160" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="bt-grad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.22"/>
-                  <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.0"/>
-                </linearGradient>
-              </defs>
-              <path id="bt-area" fill="url(#bt-grad)" d="M0,140 L600,140 Z" />
-              <path id="bt-line" fill="none" stroke="#3b82f6" stroke-width="2" d="M0,140 L600,140" />
+              <path id="bt-area" fill="rgba(76, 195, 138, 0.14)" d="M0,140 L600,140 Z" />
+              <path id="bt-line" fill="none" stroke="#4cc38a" stroke-width="2" d="M0,140 L600,140" />
             </svg>
           </div>
 
-          <div id="bt-lessons-box" class="lessons-container" hidden>
-            <h3 class="sub-heading">درس‌های آموخته‌شده:</h3>
-            <ul id="bt-lessons-list" class="lessons-deck"></ul>
+          <div id="bt-lessons-box" class="lessons-box" hidden>
+            <h3>درس‌های آموخته‌شده</h3>
+            <ul id="bt-lessons-list" class="lessons-list"></ul>
           </div>
 
-          <div id="bt-trades-card" class="bt-trades-section" hidden>
-            <div class="panel-box-header">
-              <h3 class="sub-heading">ریز معاملات بک‌تست</h3>
-              <span id="bt-trades-badge" class="badge">0 معامله</span>
+          <div id="bt-trades-card" class="bt-trades-wrap" hidden>
+            <div class="panel-head">
+              <h3>ریز معاملات بک‌تست</h3>
+              <span id="bt-trades-badge" class="meta-text num">0</span>
             </div>
-            <div id="bt-trades-view" class="table-container bt-table-scroll"></div>
+            <div id="bt-trades-view" class="table-wrap dock-scroll"></div>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- TAB 4: CONSOLE & LIVE DEBUGGING -->
+    <!-- TAB 4: LOGS & DIAGNOSTICS -->
     <section id="debug" class="tab-pane" hidden>
-      <article class="panel-box">
-        <div class="panel-box-header">
-          <h2 class="panel-title">کنسول لاگ زنده و خروجی تریدر</h2>
-          <div class="console-actions">
-            <span id="log-state" class="badge status-active">فعال</span>
-            <select id="log-filter" class="form-select form-select-sm" aria-label="فیلتر سطح لاگ">
-              <option value="all">همه لاگ‌ها</option>
+      <article class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">خروجی زنده فرآیند تریدر</h2>
+          <div class="console-tools">
+            <span id="log-state" class="meta-text">فعال</span>
+            <select id="log-filter" class="input-ctrl input-sm" aria-label="فیلتر سطح لاگ">
+              <option value="all">همه</option>
               <option value="INFO">INFO</option>
               <option value="WARN">WARN</option>
               <option value="ERROR">ERROR</option>
             </select>
-            <button type="button" id="log-copy" class="btn btn-sm">کپی لاگ</button>
-            <button type="button" id="log-clear" class="btn btn-sm">پاک کردن</button>
+            <button type="button" id="log-copy" class="btn btn-ghost btn-sm">کپی</button>
+            <button type="button" id="log-clear" class="btn btn-ghost btn-sm">پاک کردن</button>
           </div>
         </div>
-        <pre id="process-logs" class="terminal-screen" dir="ltr">در حال اتصال به پایپ لاگ تریدر...</pre>
+        <pre id="process-logs" class="code-surface code-lg" dir="ltr">در حال اتصال به پایپ لاگ...</pre>
       </article>
 
-      <div class="grid-dual-columns">
-        <article class="panel-box">
-          <div class="panel-box-header"><h2 class="panel-title">درخواست‌های Decision AI</h2></div>
-          <div id="ai-requests" class="table-container"></div>
+      <div class="two-col-grid">
+        <article class="panel">
+          <div class="panel-head"><h2 class="panel-title">فراخوانی‌های AI</h2></div>
+          <div id="ai-requests" class="table-wrap dock-scroll"></div>
         </article>
-        <article class="panel-box">
-          <div class="panel-box-header"><h2 class="panel-title">تصمیمات ثبت‌شده</h2></div>
-          <div id="decisions" class="table-container"></div>
+        <article class="panel">
+          <div class="panel-head"><h2 class="panel-title">تصمیمات ثبت‌شده</h2></div>
+          <div id="decisions" class="table-wrap dock-scroll"></div>
         </article>
       </div>
 
-      <article class="panel-box" style="margin-top: 14px;">
-        <div class="panel-box-header"><h2 class="panel-title">سلامت و عیب‌یابی سیستم (Diagnostics)</h2></div>
-        <div id="diagnostics" class="table-container"></div>
+      <article class="panel">
+        <div class="panel-head"><h2 class="panel-title">سلامت و عیب‌یابی سیستم</h2></div>
+        <div id="diagnostics" class="table-wrap dock-scroll"></div>
       </article>
     </section>
 
-    <footer class="workstation-footer">
-      <span>AI TRADER PRO · MT5 QUANT & DECISION AI WORKSTATION</span>
-      <span id="last-update" class="num">آخرین به‌روزرسانی: N/A</span>
+    <footer class="workspace-footer">
+      <span>کنسول معاملاتی ai-trader</span>
+      <span id="last-update" class="meta-text num">به‌روزرسانی: N/A</span>
     </footer>
   </main>
 </body>
