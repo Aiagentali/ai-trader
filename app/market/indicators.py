@@ -53,7 +53,7 @@ def atr(highs, lows, closes, period: int = 14):
 def adx(highs, lows, closes, period: int = 14):
     if len(closes) < 2 * period + 1:
         return None
-    plus_dm, minus_dm, trs = [0.0], [0.0], []
+    plus_dm, minus_dm, trs = [], [], []
     for i in range(1, len(closes)):
         up, dn = highs[i] - highs[i - 1], lows[i - 1] - lows[i]
         plus_dm.append(up if up > dn and up > 0 else 0.0)
@@ -67,7 +67,6 @@ def adx(highs, lows, closes, period: int = 14):
             s = s - s / p + v
             out.append(s)
         return out
-    n = len(trs)
     tr_s, pdm_s, mdm_s = smooth(trs, period), smooth(plus_dm, period), smooth(minus_dm, period)
     dxs = []
     for i in range(len(tr_s)):
@@ -80,7 +79,10 @@ def adx(highs, lows, closes, period: int = 14):
         dxs.append(0.0 if denom == 0 else 100 * abs(pdi - mdi) / denom)
     if len(dxs) < period:
         return None
-    return sum(dxs[-period:]) / period
+    adx_val = sum(dxs[:period]) / period
+    for dx in dxs[period:]:
+        adx_val = (adx_val * (period - 1) + dx) / period
+    return adx_val
 
 
 def swing_levels(candles, lookback: int = 100):

@@ -42,6 +42,18 @@ def contract_size(symbol: str) -> float:
     return CONTRACT_SIZE
 
 
+def get_contract_size(symbol: str, feed=None) -> float:
+    """Resolve contract size from live broker feed when available, else fallback."""
+    if feed is not None and hasattr(feed, "get_symbol_info"):
+        try:
+            info = feed.get_symbol_info(symbol)
+            if info and (info.get("trade_contract_size") or 0) > 0:
+                return float(info["trade_contract_size"])
+        except Exception:
+            pass
+    return contract_size(symbol)
+
+
 # Rough currency-pair correlation groups (shared legs)
 CURRENCY_LEG = {
     "EURUSD": ("EUR", "USD"), "GBPUSD": ("GBP", "USD"), "USDJPY": ("USD", "JPY"),
@@ -51,9 +63,16 @@ CURRENCY_LEG = {
 
 
 def _get_currency_leg(symbol: str) -> set:
-    if is_crypto_symbol(symbol):
-        clean = symbol.split(".")[0].upper()
+    s = (symbol or "").upper()
+    if is_crypto_symbol(s):
+        clean = s.split(".")[0]
         return {f"{clean[:3]}_CRYPTO"}
+    if "XAU" in s or "GOLD" in s:
+        return {"XAU", "USD"}
+    if "BRENT" in s or "OIL" in s or "WTI" in s:
+        return {"OIL", "USD"}
+    if "US30" in s or "WS30" in s or s.startswith("DJ") or "DOW" in s or "NAS" in s or "SPX" in s:
+        return {"US_INDEX", "USD"}
     if symbol in CURRENCY_LEG:
         return set(CURRENCY_LEG[symbol])
     clean = symbol.split(".")[0]
@@ -62,6 +81,13 @@ def _get_currency_leg(symbol: str) -> set:
     if len(clean) == 6 and clean.isalpha():
         return {clean[:3], clean[3:6]}
     return {symbol}
+
+
+def _get_news_currencies(symbol: str) -> set:
+    legs = _get_currency_leg(symbol)
+    if is_crypto_symbol(symbol):
+        return legs | {"USD"}
+    return legs
 
 
 @dataclass
@@ -94,7 +120,8 @@ def pip_size(symbol: str) -> float:
 
 def calc_position_size(balance: float, risk_pct: float, entry: float,
                        stop_loss: float, symbol: str,
-                       allow_micro: bool = False, max_micro_risk_pct: float = 0.08) -> float:
+                       allow_micro: bool = False, max_micro_risk_pct: float = 0.08,
+                       contract_size_override: float = None) -> float:
     """Lots = risk_amount / (SL distance in price * contract size).
     Supports small accounts by allowing 0.01 micro-lot if dollar loss is bounded.
     """
@@ -102,7 +129,8 @@ def calc_position_size(balance: float, risk_pct: float, entry: float,
     dist = abs(entry - stop_loss)
     if dist <= 0:
         return 0.0
-    per_lot_loss = dist * contract_size(symbol)
+    csize = contract_size_override if contract_size_override is not None else contract_size(symbol)
+    per_lot_loss = dist * csize
     lots = risk_amount / per_lot_loss
     floored = math.floor(lots * 100) / 100  # 2-decimal floor
     if floored < 0.01 and allow_micro and balance >= 10.0:
@@ -153,7 +181,7 @@ class _CalendarListAdapter:
             delta_h = (st - now).total_seconds() / 3600
             if not (-1 <= delta_h <= within_hours):
                 continue
-            if currencies is not None and ev.get("currency") not in currencies:
+            if currencies and ev.get("currency") not in currencies:
                 continue
             d = dict(ev)
             d["hours_away"] = round(delta_h, 2)
@@ -232,17 +260,34 @@ class RiskEngine:
                 f"balance ${balance:.2f} below survival floor ${min_bal:.2f}")
             return res
 
+        csize = get_contract_size(symbol, self.feed)
         requested_risk = decision.get("position_size", {}).get("risk_percent")
         risk_pct = min(requested_risk, cfg["max_risk_per_trade"]) if requested_risk \
             else cfg["max_risk_per_trade"]
         max_micro_risk = cfg.get("max_small_account_risk_pct", 0.08)
         lots = calc_position_size(balance, risk_pct, entry, sl, symbol,
-                                  allow_micro=allow_micro, max_micro_risk_pct=max_micro_risk)
+                                  allow_micro=allow_micro, max_micro_risk_pct=max_micro_risk,
+                                  contract_size_override=csize)
         if lots <= 0:
             res.reasons_reject.append("position size rounds to zero")
             return res
         res.calculated_lots = lots
-        res.risk_percent = round((lots * abs(entry - sl) * contract_size(symbol) / balance) * 100, 3) if balance > 0 else 0.0
+        res.risk_percent = round((lots * abs(entry - sl) * csize / balance) * 100, 3) if balance > 0 else 0.0
+        if allow_micro and res.risk_percent > cfg["max_risk_per_trade"] * 100:
+            res.warnings.append(
+                f"small_account_micro_lot_regime: risk {res.risk_percent:.2f}% > {cfg['max_risk_per_trade']*100:.2f}%"
+            )
+
+        # --- max drawdown ---
+        max_dd = cfg.get("max_drawdown")
+        if max_dd and max_dd > 0 and balance > 0:
+            equity = float(account.get("equity", balance))
+            peak_equity = self._peak_equity(balance, equity, cfg.get("drawdown_baseline_equity"))
+            if peak_equity > 0:
+                dd = (peak_equity - equity) / peak_equity
+                if dd >= max_dd:
+                    res.reasons_reject.append(
+                        f"max drawdown hit ({dd * 100:.1f}% >= {max_dd * 100:.1f}%)")
 
         # --- RR ---
         rr = calc_rr(d, entry, sl, tps)
@@ -263,6 +308,24 @@ class RiskEngine:
         open_pos = self.repo.open_positions()
         if len(open_pos) >= cfg["max_open_positions"]:
             res.reasons_reject.append(f"max open positions ({cfg['max_open_positions']})")
+
+        # --- aggregate open risk cap ---
+        max_total_risk = cfg.get("max_total_open_risk_pct")
+        if max_total_risk and balance > 0:
+            total_open_risk = 0.0
+            for p in open_pos:
+                p_entry = p.get("entry_price")
+                p_sl = p.get("stop_loss")
+                p_lots = p.get("volume") or p.get("lots") or 0.0
+                if p_entry is not None and p_sl is not None and p_lots > 0:
+                    p_csize = get_contract_size(p["symbol"], self.feed)
+                    total_open_risk += abs(p_entry - p_sl) * p_lots * p_csize / balance
+                else:
+                    total_open_risk += cfg["max_risk_per_trade"]
+            new_risk = (lots * abs(entry - sl) * csize) / balance
+            if total_open_risk + new_risk > max_total_risk:
+                res.reasons_reject.append(
+                    f"total open risk {(total_open_risk + new_risk) * 100:.1f}% > max {max_total_risk * 100:.1f}%")
 
         # --- correlation ---
         corr = _correlated_count(symbol, [p["symbol"] for p in open_pos])
@@ -286,9 +349,14 @@ class RiskEngine:
                 f"spread {spread:.5f} > {cfg['max_spread_multiplier']}x normal {normal:.5f}")
 
         # --- news window ---
-        if self.calendar is not None:
-            events = self.calendar.upcoming_events(currencies=set(
-                CURRENCY_LEG.get(symbol, ())), within_hours=1)
+        if isinstance(self.calendar, Exception):
+            if cfg.get("calendar_fail_closed", True):
+                res.reasons_reject.append(f"economic calendar unavailable: {self.calendar}")
+            else:
+                res.warnings.append(f"economic calendar unavailable: {self.calendar}")
+        elif self.calendar is not None:
+            events = self.calendar.upcoming_events(
+                currencies=_get_news_currencies(symbol), within_hours=1)
             high = [e for e in events if e.get("importance") == "HIGH"]
             if high:
                 soonest = min(e["hours_away"] for e in high)
@@ -302,15 +370,51 @@ class RiskEngine:
         res.approved = not res.reasons_reject
         return res
 
+    def _peak_equity(self, balance: float, equity: float, baseline=None) -> float:
+        peak = max(float(balance), float(equity))
+        if baseline is not None and float(baseline) > 0:
+            return max(peak, float(baseline))
+        try:
+            rows = self.repo.conn.execute(
+                "SELECT profit_loss FROM trades WHERE status='closed' "
+                "ORDER BY exit_ts ASC").fetchall()
+            pnls = [float(r["profit_loss"] or 0.0) for r in rows]
+            eq = float(balance) - sum(pnls)
+            peak = max(peak, eq)
+            for p in pnls:
+                eq += p
+                peak = max(peak, eq)
+        except Exception:
+            pass
+        return peak
+
     def _daily_pnl(self) -> float:
-        rows = self.repo.open_trades()
         # closed today
         from datetime import datetime, timezone
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         closed = self.repo.conn.execute(
             "SELECT profit_loss FROM trades WHERE status='closed' "
             "AND substr(exit_ts,1,10)=?", (today,)).fetchall()
-        return sum((r["profit_loss"] or 0.0) for r in closed)
+        realized = sum((r["profit_loss"] or 0.0) for r in closed)
+
+        # floating PnL of open positions
+        floating = 0.0
+        for p in self.repo.open_positions():
+            lots = p.get("volume") or p.get("lots") or 0.0
+            entry_p = p.get("entry_price")
+            if lots <= 0 or entry_p is None:
+                continue
+            csize = get_contract_size(p["symbol"], self.feed)
+            tick = self.feed.get_tick(p["symbol"]) if hasattr(self.feed, "get_tick") else None
+            if tick is not None:
+                cur = tick.get("bid") if p["direction"] == "BUY" else tick.get("ask")
+                if cur is not None:
+                    side_p = 1 if p["direction"] == "BUY" else -1
+                    floating += side_p * (cur - entry_p) * lots * csize
+                    continue
+            if p.get("stop_loss") is not None:
+                floating -= abs(entry_p - p["stop_loss"]) * lots * csize
+        return realized + floating
 
     def _consecutive_losses(self) -> int:
         from datetime import datetime, timezone

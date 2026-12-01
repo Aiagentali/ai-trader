@@ -571,15 +571,21 @@ def api_config_full():
     from flask import request
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "error": "Invalid JSON object"}), 400
+        allowed = {
+            "trading": {"timeframe_mode", "min_rr", "engine", "use_market_watch",
+                        "check_order_book", "execution_type", "volume_filter"},
+            "decision_ai": {"enabled", "model", "min_confidence", "timeout_sec", "fail_closed"},
+            "analysis": {"normal_interval_minutes", "watch_interval_minutes"},
+        }
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
 
-        if "trading" in data:
-            cfg.setdefault("trading", {}).update(data["trading"])
-        if "decision_ai" in data:
-            cfg.setdefault("decision_ai", {}).update(data["decision_ai"])
-        if "analysis" in data:
-            cfg.setdefault("analysis", {}).update(data["analysis"])
+        for section, keys in allowed.items():
+            if section in data and isinstance(data[section], dict):
+                filtered = {k: v for k, v in data[section].items() if k in keys}
+                cfg.setdefault(section, {}).update(filtered)
 
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             yaml.safe_dump(cfg, f, default_flow_style=False, allow_unicode=True)

@@ -43,6 +43,9 @@ class Agent:
         self._watch_queue = {}  # symbol -> next_check_timestamp
         self._normal_queue = {}
         self._closed_market_noted = {}
+        self._acted_candles = {}
+        self._loss_cooldown = {}
+        self._last_cal_refresh = time.time()
         engine_cfg = self.settings.get("trading", {}).get("engine")
         self.engine_mode = engine_cfg if engine_cfg else ("ai" if self.ai else "quant")
         from app.strategy.quant_engine import QuantEngine
@@ -84,12 +87,29 @@ class Agent:
             log.warning("feed disconnected — no new trades")
             return
 
+        now = time.time()
+
         # --- SL/TP hit check first ---
         closed_ids = self.execution.check_sl_tp() or []
         for tid in closed_ids:
             self._post_mortem_loss(tid)
+            tr = self.repo.get_trade(tid)
+            if tr and (tr.get("profit_loss") or 0) < 0:
+                self._loss_cooldown[tr["symbol"]] = now + 1800  # 30-min cooldown after loss
 
-        now = time.time()
+        # --- periodic calendar refresh (6h normal, 5m when unavailable) ---
+        cal_err = isinstance(getattr(self.risk, "calendar", None), Exception)
+        cal_ttl = 300 if cal_err else 21600
+        cal_url = self.settings.get("news", {}).get("calendar_url")
+        if cal_url and (now - self._last_cal_refresh >= cal_ttl):
+            self._last_cal_refresh = now
+            try:
+                from app.fundamentals.calendar import fetch_calendar
+                from app.risk.engine import _CalendarListAdapter
+                self.risk.calendar = _CalendarListAdapter(fetch_calendar(url=cal_url))
+            except Exception as exc:
+                self.risk.calendar = exc
+                log.warning(f"calendar refresh failed: {exc}")
 
         # --- dynamic market watch sync ---
         if self.use_market_watch and (now - self._last_mw_sync > 30):
@@ -106,6 +126,13 @@ class Agent:
         from datetime import datetime, timezone
 
         for sym in self.symbols:
+            try:
+                self._tick_symbol(sym, now, open_positions, open_symbols, is_market_open, datetime, timezone)
+            except Exception as exc:
+                log.exception(f"{sym} | per-symbol tick error: {exc}")
+                continue
+
+    def _tick_symbol(self, sym, now, open_positions, open_symbols, is_market_open, datetime, timezone):
             # --- weekend / market-closed filter (only Crypto 24/7 on weekends) ---
             if not is_market_open(sym) and sym not in open_symbols:
                 if now - self._closed_market_noted.get(sym, 0) > 1800:
@@ -124,13 +151,13 @@ class Agent:
                         sym, "MARKET_CLOSED", "MARKET_CLOSED",
                         "Market closed (weekend) - only 24/7 crypto scanned",
                         "N/A", closed_payload)
-                continue
+                return
             # --- watch queue ---
             if sym in open_symbols:
                 self._watch_queue.pop(sym, None)
             if sym in self._watch_queue:
                 if now < self._watch_queue[sym]:
-                    continue
+                    return
                 del self._watch_queue[sym]
 
             # --- decide analysis level ---
@@ -148,7 +175,7 @@ class Agent:
 
             if level == "NORMAL":
                 if now < self._normal_queue.get(sym, 0):
-                    continue
+                    return
                 default_interval = 1 if self.engine_mode == "quant" else 60
                 interval_min = self.settings.get("analysis", {}).get(
                     "normal_interval_minutes", default_interval)
@@ -162,12 +189,12 @@ class Agent:
                 # --- token gate for AI ---
                 if self.budget and not self.budget.check_and_allow(f"analysis_{sym}", level=level):
                     log.warning(f"token budget exhausted — skipping {sym}")
-                    continue
+                    return
                 self.state = AgentState.ANALYZING
                 decision = self._analyze_symbol(sym, level)
 
             if decision is None:
-                continue
+                return
 
             d = decision.get("decision", "WAIT")
 
@@ -226,7 +253,28 @@ class Agent:
                     self.repo.save_thesis(sym, "WAIT", decision.get("market_regime", ""),
                                           f"SKIPPED_DUPLICATE: open position exists on {sym}",
                                           decision.get("invalidation", ""), decision)
-                    continue
+                    return
+
+                if now < self._loss_cooldown.get(sym, 0):
+                    log.info(f"{sym} | skipping {d}: post-loss cooldown active")
+                    self.state = AgentState.WAITING
+                    stages = decision.setdefault("pipeline_stages", [])
+                    stages.append({"key": "risk", "label": "ریسک و اسپرد", "status": "fail", "detail": "کول‌داون پس از زیان"})
+                    decision["persian_reason"] = f"نماد {sym} پس از زیان اخیر در دوره کول‌داون ۳۰ دقیقه‌ای است."
+                    self.repo.save_thesis(sym, "WAIT", decision.get("market_regime", ""),
+                                          f"SKIPPED_COOLDOWN: {sym}",
+                                          decision.get("invalidation", ""), decision)
+                    return
+
+                ctime = decision.get("candle_time")
+                if ctime and self._acted_candles.get(sym) == ctime:
+                    log.info(f"{sym} | skipping duplicate {d} on candle {ctime}")
+                    self.state = AgentState.WAITING
+                    stages = decision.setdefault("pipeline_stages", [])
+                    stages.append({"key": "risk", "label": "ریسک و اسپرد", "status": "fail", "detail": "کندل تکراری"})
+                    decision["persian_reason"] = f"روی کندل {ctime} قبلاً اقدام شده است؛ از ورود تکراری جلوگیری شد."
+                    return
+
                 # Nullable AI sizing is unspecified, not an executable size.
                 decision["position_size"] = decision.get("position_size") or {}
                 account = self.feed.get_account_info()
@@ -241,11 +289,13 @@ class Agent:
                     decision["persian_reason"] = f"ستاپ {d} آماده شد اما مدیریت ریسک رد کرد: " + "; ".join(risk_result.reasons_reject)
 
                 self.repo.save_decision(
-                    request_id=f"decision_{sym}_{int(now)}",
+                    request_id=f"decision_{sym}_{time.time_ns()}",
                     symbol=sym, decision=d, approved=risk_result.approved,
                     reject_reasons=risk_result.reasons_reject, payload=decision,
                     versions=self.settings.get("versions", {}))
                 if risk_result.approved:
+                    if ctime:
+                        self._acted_candles[sym] = ctime
                     self.state = AgentState.EXECUTING
                     # Deterministic sizing: risk engine's calculated lots ALWAYS
                     # override whatever the AI requested (constitution #11).
@@ -390,7 +440,7 @@ class Agent:
         except SchemaError as e:
             log.error(f"AI output validation failed: {e}")
             self.repo.save_decision(
-                request_id=f"bad_{symbol}_{int(time.time())}",
+                request_id=f"bad_{symbol}_{time.time_ns()}",
                 symbol=symbol, decision="PARSE_ERROR", approved=False,
                 reject_reasons=[str(e)], payload={"raw": result["content"][:500]},
                 versions=self.settings.get("versions", {}))
@@ -437,7 +487,7 @@ class Agent:
         log.info(f"recovered truncated {symbol} analysis (reasoning_tokens={reasoning}) "
                  f"-> {decision.get('decision')}")
         self.repo.save_decision(
-            request_id=f"recovered_{symbol}_{int(time.time())}",
+            request_id=f"recovered_{symbol}_{time.time_ns()}",
             symbol=symbol, decision="RECOVERED", approved=False,
             reject_reasons=[f"recovered from truncated completion; "
                             f"reasoning_tokens={reasoning}"],
@@ -490,34 +540,10 @@ class Agent:
         except Exception as exc:
             log.warning(f"failed saving post-mortem: {exc}")
 
-        # Adaptive learning: if 2+ consecutive losses on this symbol, raise adx_min slightly
-        try:
-            recent = self.repo.conn.execute(
-                "SELECT profit_loss FROM trades WHERE symbol=? AND status='closed' "
-                "ORDER BY exit_ts DESC LIMIT 2", (sym,)).fetchall()
-            if len(recent) == 2 and all((r["profit_loss"] or 0) < 0 for r in recent):
-                from pathlib import Path
-                import json as _json
-                p = Path("data/learned_profiles.json")
-                profiles = {}
-                if p.exists():
-                    profiles = _json.loads(p.read_text(encoding="utf-8"))
-                sym_prof = profiles.setdefault(sym, {"params": {}})
-                curr_adx = float(sym_prof["params"].get("adx_min", 18.0))
-                new_adx = min(25.0, curr_adx + 1.5)
-                if new_adx > curr_adx:
-                    sym_prof["params"]["adx_min"] = new_adx
-                    sym_prof["last_lesson"] = f"افزایش خودکار حداقل ADX به {new_adx:.1f} پس از ۲ زیان متوالی"
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    p.write_text(_json.dumps(profiles, ensure_ascii=False, indent=2), encoding="utf-8")
-                    if hasattr(self, "quant"):
-                        self.quant.learned_profiles = profiles
-                    log.info(f"Adaptive learning: raised {sym} adx_min to {new_adx:.1f}")
-        except Exception as exc:
-            log.warning(f"adaptive learning update skipped: {exc}")
-
     def _review_trade(self, trade_id: str):
         """AI post-trade review."""
+        if not self.ai:
+            return
         trade = self.repo.get_trade(trade_id)
         if not trade:
             return

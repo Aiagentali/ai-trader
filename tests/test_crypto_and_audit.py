@@ -165,3 +165,168 @@ def test_duplicate_symbol_lock_and_strict_ai_gate(tmp_path):
     ev = ai_strict.evaluate_setup({"symbol": "EURUSD", "decision": "BUY"})
     assert ev["approve"] is False
     assert ev["source"] == "error_blocked"
+
+
+# ── Hardening Regression Tests (Risk, Strategy, Execution, Indicators) ────────
+
+
+def test_get_contract_size_prefers_broker_feed():
+    from app.risk.engine import get_contract_size, calc_position_size
+
+    class _Feed:
+        def get_symbol_info(self, sym):
+            if sym == "ETHUSD":
+                return {"trade_contract_size": 10.0}
+            return None
+
+    csize = get_contract_size("ETHUSD", _Feed())
+    assert csize == 10.0
+    # $500 balance, 0.5% risk = $2.50, $5 SL * 10 contract = $50/lot -> 0.05 lots (not 0.50!)
+    lots = calc_position_size(500.0, 0.005, 3000.0, 2995.0, "ETHUSD", contract_size_override=csize)
+    assert lots == 0.05
+
+
+def test_risk_max_drawdown_and_calendar_fail_closed(tmp_path):
+    from app.database.repository import Repository
+    from app.risk.engine import RiskEngine
+    from app.fundamentals.calendar import CalendarUnavailable
+    from app.market.mt5 import MockFeed
+
+    repo = Repository(str(tmp_path / "dd.db"))
+    feed = MockFeed(seed=1)
+    cfg = {
+        "risk": {
+            "max_risk_per_trade": 0.005,
+            "max_daily_loss": 0.50,
+            "max_drawdown": 0.10,
+            "drawdown_baseline_equity": 1000.0,
+            "max_open_positions": 5,
+            "max_correlated_exposure": 3,
+            "max_spread_multiplier": 5.0,
+            "min_rr": 1.5,
+            "calendar_fail_closed": True,
+        }
+    }
+    engine = RiskEngine(cfg, repo, feed, calendar=CalendarUnavailable("down"))
+    dec = {
+        "symbol": "EURUSD",
+        "decision": "BUY",
+        "entry": {"price": 1.1000},
+        "stop_loss": 1.0980,
+        "take_profit": [1.1040],
+        "position_size": {"risk_percent": 0.005},
+    }
+    res = engine.validate(dec, {"balance": 850.0, "equity": 850.0})
+    assert not res.approved
+    assert any("max drawdown" in r for r in res.reasons_reject)
+    assert any("calendar unavailable" in r for r in res.reasons_reject)
+    repo.close()
+
+
+def test_risk_daily_pnl_includes_floating_loss(tmp_path):
+    from app.database.repository import Repository
+    from app.risk.engine import RiskEngine
+    from app.market.mt5 import MockFeed
+
+    repo = Repository(str(tmp_path / "flt.db"))
+    feed = MockFeed(seed=2)
+    tick = feed.get_tick("EURUSD")
+    # Open a losing BUY position with entry way above current bid
+    repo.save_position({
+        "ticket": "T1",
+        "symbol": "EURUSD",
+        "direction": "BUY",
+        "volume": 0.10,
+        "entry_price": tick["bid"] + 0.0100,  # -$100 floating loss
+        "stop_loss": tick["bid"] - 0.0050,
+        "take_profit": tick["bid"] + 0.0200,
+    })
+    engine = RiskEngine({"risk": {"max_risk_per_trade": 0.005, "max_daily_loss": 0.02,
+                                  "max_open_positions": 5, "max_correlated_exposure": 3,
+                                  "max_spread_multiplier": 5.0, "min_rr": 1.5}}, repo, feed)
+    assert engine._daily_pnl() < -50.0
+    repo.close()
+
+
+def test_quant_engine_drops_forming_bar_and_rejects_oversized_sl():
+    from datetime import datetime, timezone, timedelta
+    from app.strategy.quant_engine import QuantEngine
+
+    now = datetime.now(timezone.utc)
+    h1 = [
+        {"time": (now - timedelta(hours=60 - i)).isoformat(),
+         "open": 1.08 + i * 0.0004, "high": 1.081 + i * 0.0004,
+         "low": 1.079 + i * 0.0004, "close": 1.0805 + i * 0.0004, "tick_volume": 500}
+        for i in range(60)
+    ]
+    # Live forming M15 bar opened 2 minutes ago should be dropped
+    m15 = [
+        {"time": (now - timedelta(minutes=15 * (50 - i))).isoformat(),
+         "open": 1.10 + i * 0.0002, "high": 1.101 + i * 0.0002,
+         "low": 1.099 + i * 0.0002, "close": 1.1005 + i * 0.0002, "tick_volume": 500}
+        for i in range(49)
+    ]
+    forming_ts = (now - timedelta(minutes=2)).isoformat()
+    m15.append({"time": forming_ts, "open": 1.11, "high": 1.112, "low": 1.109, "close": 1.111, "tick_volume": 500})
+
+    class _LiveFeed:
+        def get_candles(self, sym, tf, count):
+            return (h1 if tf == "H1" else m15)[-count:]
+        def get_tick(self, sym):
+            return {"bid": 1.111, "ask": 1.1112}
+        def get_spread(self, sym):
+            return 0.0002
+
+    dec = QuantEngine().analyze_symbol("EURUSD", _LiveFeed())
+    assert dec["candle_time"] != forming_ts
+
+
+def test_trainer_skips_saving_synthetic_profiles(tmp_path, monkeypatch):
+    from app.strategy import trainer
+    p = tmp_path / "learned_profiles.json"
+    monkeypatch.setattr(trainer, "ROOT", tmp_path)
+    res = trainer.self_train_and_optimize("EURUSD", count=300)
+    assert res["status"] == "SKIPPED_SYNTHETIC"
+    assert res["profiles_saved"] is False
+    assert not p.exists()
+
+
+def test_execution_buy_uses_ask_and_trade_manager_refuses_widening_sl(tmp_path):
+    from app.database.repository import Repository
+    from app.execution.engine import ExecutionEngine
+    from app.execution.trade_manager import TradeManager
+
+    class _TickFeed:
+        def get_tick(self, sym):
+            return {"bid": 1.1000, "ask": 1.1003}
+        def get_symbol_info(self, sym):
+            return {"trade_contract_size": 100_000.0}
+
+    repo = Repository(str(tmp_path / "exec.db"))
+    exe = ExecutionEngine(repo, _TickFeed(), execution_mode="simulation")
+    res = exe.place_order({
+        "symbol": "EURUSD",
+        "decision": "BUY",
+        "entry": {},
+        "stop_loss": 1.0980,
+        "take_profit": [1.1040],
+        "position_size": {"requested_lots": 0.01},
+    })
+    assert res["entry"] == 1.1003  # BUY fills at ask, not bid
+
+    tm = TradeManager(repo, _TickFeed(), exe)
+    widen = tm.modify_sl_tp(res["ticket"], new_sl=1.0970)
+    assert widen["status"] == "ERROR"
+    assert widen["reason"] == "refuse_widening_sl"
+    repo.close()
+
+
+def test_adx_wilder_smoothing_returns_bounded_value():
+    from app.market.indicators import adx
+    highs = [1.10 + i * 0.001 for i in range(40)]
+    lows = [1.098 + i * 0.001 for i in range(40)]
+    closes = [1.099 + i * 0.001 for i in range(40)]
+    val = adx(highs, lows, closes, period=14)
+    assert val is not None
+    assert 0.0 <= val <= 100.0
+

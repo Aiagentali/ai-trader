@@ -34,7 +34,17 @@ class HistoricalCandleFeed:
         self.data = candle_data
         self._current_idx = {tf: 0 for tf in candle_data}
         self._timeframes = list(candle_data.keys())
-        self.spread = 0.00012  # fixed spread for backtest
+        s_upper = (symbol or "").upper()
+        if "BTC" in s_upper:
+            self.spread = 15.0
+        elif "ETH" in s_upper:
+            self.spread = 1.2
+        elif "XAU" in s_upper or "GOLD" in s_upper:
+            self.spread = 0.30
+        elif "JPY" in s_upper:
+            self.spread = 0.015
+        else:
+            self.spread = 0.00012
 
     def _find_idx_at_time(self, tf: str, target_time: datetime) -> int:
         """Binary search: latest candle where candle.time <= target_time."""
@@ -159,33 +169,38 @@ class BacktestEngine:
                 continue
 
             # ---- Check SL/TP for open positions ----
+            from app.risk.engine import contract_size
+            c_size = contract_size(self.symbol)
+            cur_candle = primary_candles[-1] if primary_candles else None
+            c_hi = cur_candle["high"] if cur_candle else tick["bid"]
+            c_lo = cur_candle["low"] if cur_candle else tick["bid"]
             closed_this_tick = []
             for pos in open_positions:
                 if pos["direction"] == "BUY":
-                    if tick["bid"] <= pos["stop_loss"]:
-                        pnl = (pos["stop_loss"] - pos["entry"]) * pos["volume"] * 100_000
+                    if min(tick["bid"], c_lo) <= pos["stop_loss"]:
+                        pnl = (pos["stop_loss"] - pos["entry"]) * pos["volume"] * c_size
                         pos["pnl"] = pnl
                         pos["exit_price"] = pos["stop_loss"]
                         pos["exit_reason"] = "stop_loss_hit"
                         pos["exit_time"] = t.isoformat()
                         closed_this_tick.append(pos)
-                    elif tick["bid"] >= pos.get("take_profit", 999):
-                        pnl = (pos["take_profit"] - pos["entry"]) * pos["volume"] * 100_000
+                    elif max(tick["bid"], c_hi) >= pos.get("take_profit", 999):
+                        pnl = (pos["take_profit"] - pos["entry"]) * pos["volume"] * c_size
                         pos["pnl"] = pnl
                         pos["exit_price"] = pos["take_profit"]
                         pos["exit_reason"] = "take_profit_hit"
                         pos["exit_time"] = t.isoformat()
                         closed_this_tick.append(pos)
                 else:
-                    if tick["ask"] >= pos["stop_loss"]:
-                        pnl = (pos["entry"] - pos["stop_loss"]) * pos["volume"] * 100_000
+                    if max(tick["ask"], c_hi + feed.spread) >= pos["stop_loss"]:
+                        pnl = (pos["entry"] - pos["stop_loss"]) * pos["volume"] * c_size
                         pos["pnl"] = pnl
                         pos["exit_price"] = pos["stop_loss"]
                         pos["exit_reason"] = "stop_loss_hit"
                         pos["exit_time"] = t.isoformat()
                         closed_this_tick.append(pos)
-                    elif tick["ask"] <= pos.get("take_profit", 0):
-                        pnl = (pos["entry"] - pos["take_profit"]) * pos["volume"] * 100_000
+                    elif min(tick["ask"], c_lo + feed.spread) <= pos.get("take_profit", 0):
+                        pnl = (pos["entry"] - pos["take_profit"]) * pos["volume"] * c_size
                         pos["pnl"] = pnl
                         pos["exit_price"] = pos["take_profit"]
                         pos["exit_reason"] = "take_profit_hit"

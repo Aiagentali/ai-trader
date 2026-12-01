@@ -43,6 +43,8 @@ ai:
 
 news:
   enabled: true
+  calendar_url: https://nfs.faireconomy.media/ff_calendar_thisweek.json
+  fail_closed: true
 
 execution:
   mode: mt5   # simulation (no MT5 needed) | mt5 (real MT5 demo orders in terminal) | live (blocked while live_trading_enabled=false)

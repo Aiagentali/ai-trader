@@ -174,6 +174,19 @@ class MT5Feed(MarketDataFeed):
             return None
         return tick.ask - tick.bid
 
+    def get_symbol_info(self, symbol: str) -> dict:
+        info = self.mt5.symbol_info(symbol)
+        if info is None:
+            return None
+        return {
+            "symbol": symbol,
+            "trade_contract_size": float(getattr(info, "trade_contract_size", 0.0) or 0.0),
+            "volume_min": float(getattr(info, "volume_min", 0.01) or 0.01),
+            "volume_step": float(getattr(info, "volume_step", 0.01) or 0.01),
+            "digits": int(getattr(info, "digits", 5) or 5),
+            "point": float(getattr(info, "point", 0.00001) or 0.00001),
+        }
+
     def get_account_info(self) -> dict:
         acc = self.mt5.account_info()
         if acc is None:

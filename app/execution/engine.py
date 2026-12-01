@@ -2,7 +2,7 @@
 import uuid
 import logging
 from datetime import datetime, timezone
-from app.risk.engine import contract_size
+from app.risk.engine import contract_size, get_contract_size
 
 log = logging.getLogger("ai-trader.execution")
 
@@ -26,7 +26,14 @@ class ExecutionEngine:
         symbol = decision["symbol"]
         direction = decision["decision"]
         entry_info = decision.get("entry", {})
-        entry_price = entry_info.get("price") or self.feed.get_tick(symbol)["bid"]
+        entry_price = entry_info.get("price")
+        if entry_price is None:
+            tick = self.feed.get_tick(symbol)
+            if tick is None:
+                log.error(f"tick unavailable for {symbol} {request_id}")
+                return {"request_id": request_id, "status": "ERROR",
+                        "reason": "tick_unavailable"}
+            entry_price = tick["ask"] if direction == "BUY" else tick["bid"]
         sl = decision.get("stop_loss")
         tps = decision.get("take_profit", [])
         lots = decision.get("position_size", {}).get("requested_lots", 0.01)
@@ -100,7 +107,7 @@ class ExecutionEngine:
         exit_price = tick["bid"] if pos["direction"] == "BUY" else tick["ask"]
         sl = pos["stop_loss"]
         entry = pos["entry_price"]
-        c_size = contract_size(pos["symbol"])
+        c_size = get_contract_size(pos["symbol"], self.feed)
         if pos["direction"] == "BUY":
             pnl = (exit_price - entry) * pos["volume"] * c_size
         else:
