@@ -575,7 +575,8 @@ def api_config_full():
             return jsonify({"ok": False, "error": "Invalid JSON object"}), 400
         allowed = {
             "trading": {"timeframe_mode", "min_rr", "engine", "use_market_watch",
-                        "check_order_book", "execution_type", "volume_filter"},
+                        "crypto_trading_enabled", "check_order_book",
+                        "execution_type", "volume_filter", "session_filter"},
             "decision_ai": {"enabled", "model", "min_confidence", "timeout_sec", "fail_closed"},
             "analysis": {"normal_interval_minutes", "watch_interval_minutes"},
         }

@@ -3,6 +3,7 @@ trading:
   engine: quant   # quant (100% mathematical, zero AI) | ai | hybrid
   timeframe_mode: scalp_m5 # scalp_m5 (M15 Trend + M5 Entry - fast scalping) | standard_m15 (H1 Trend + M15 Entry)
   use_market_watch: true   # scan & trade ONLY symbols visible in MT5 Market Watch
+  crypto_trading_enabled: true # enable or pause trading on crypto symbols (BTC, ETH, etc.)
   live_trading_enabled: false
   execution_type: market   # market | limit (post-only at EMA pullback to minimize spread)
   check_order_book: true   # check Level 2 book imbalance if supported by broker

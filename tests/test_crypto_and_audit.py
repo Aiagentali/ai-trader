@@ -330,3 +330,29 @@ def test_adx_wilder_smoothing_returns_bounded_value():
     assert val is not None
     assert 0.0 <= val <= 100.0
 
+
+def test_crypto_trading_toggle_skips_crypto_when_disabled(tmp_path):
+    from app.database.repository import Repository
+    from app.market.mt5 import MockFeed
+    from app.risk.engine import RiskEngine
+    from app.execution.engine import ExecutionEngine
+    from app.agent.loop import Agent
+
+    repo = Repository(str(tmp_path / "ctoggle.db"))
+    feed = MockFeed(seed=3)
+    risk = RiskEngine({"risk": {"max_risk_per_trade": 0.005, "max_daily_loss": 0.02,
+                                "max_open_positions": 5, "max_correlated_exposure": 3,
+                                "max_spread_multiplier": 5.0, "min_rr": 1.5}}, repo, feed)
+    exe = ExecutionEngine(repo, feed, execution_mode="simulation")
+    settings = {"trading": {"engine": "quant", "crypto_trading_enabled": False}}
+    agent = Agent(feed, repo, None, None, risk, exe, ["BTCUSD", "ETHUSD"], settings)
+    agent._tick()
+
+    btc_thesis = repo.latest_thesis("BTCUSD")
+    eth_thesis = repo.latest_thesis("ETHUSD")
+    assert btc_thesis is not None and btc_thesis["bias"] == "CRYPTO_DISABLED"
+    assert eth_thesis is not None and eth_thesis["bias"] == "CRYPTO_DISABLED"
+    assert repo.open_positions() == []
+    repo.close()
+
+

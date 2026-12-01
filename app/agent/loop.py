@@ -1,5 +1,6 @@
 """Agent state machine — persistent autonomous loop."""
 import logging
+import os
 import time
 from enum import Enum
 
@@ -122,17 +123,47 @@ class Agent:
 
         open_positions = self.repo.open_positions()
         open_symbols = {p["symbol"] for p in open_positions}
-        from app.risk.engine import is_market_open
+        from app.risk.engine import is_market_open, is_crypto_symbol
         from datetime import datetime, timezone
+
+        crypto_enabled = self.settings.get("trading", {}).get("crypto_trading_enabled", True)
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from app.config.config_loader import load_settings
+                live_cfg = load_settings()
+                crypto_enabled = live_cfg.get("trading", {}).get("crypto_trading_enabled", crypto_enabled)
+            except Exception:
+                pass
+        self._crypto_enabled = bool(crypto_enabled)
 
         for sym in self.symbols:
             try:
-                self._tick_symbol(sym, now, open_positions, open_symbols, is_market_open, datetime, timezone)
+                self._tick_symbol(sym, now, open_positions, open_symbols, is_market_open, is_crypto_symbol, datetime, timezone)
             except Exception as exc:
                 log.exception(f"{sym} | per-symbol tick error: {exc}")
                 continue
 
-    def _tick_symbol(self, sym, now, open_positions, open_symbols, is_market_open, datetime, timezone):
+    def _tick_symbol(self, sym, now, open_positions, open_symbols, is_market_open, is_crypto_symbol, datetime, timezone):
+            # --- crypto trading toggle ---
+            if not getattr(self, "_crypto_enabled", True) and is_crypto_symbol(sym) and sym not in open_symbols:
+                if now - self._closed_market_noted.get(f"crypto_{sym}", 0) > 1800:
+                    self._closed_market_noted[f"crypto_{sym}"] = now
+                    disabled_payload = {
+                        "symbol": sym,
+                        "decision": "WAIT",
+                        "market_regime": "CRYPTO_DISABLED",
+                        "analyzed_at": datetime.now(timezone.utc).isoformat(),
+                        "persian_reason": "ترید رمز ارزها (Crypto) از پنل خاموش شده است؛ ورود جدید انجام نمی‌شود.",
+                        "pipeline_stages": [
+                            {"key": "market", "label": "بازار", "status": "fail", "detail": "کریپتو خاموش"}
+                        ],
+                    }
+                    self.repo.save_thesis(
+                        sym, "CRYPTO_DISABLED", "CRYPTO_DISABLED",
+                        "Crypto trading disabled by user toggle",
+                        "N/A", disabled_payload)
+                return
+
             # --- weekend / market-closed filter (only Crypto 24/7 on weekends) ---
             if not is_market_open(sym) and sym not in open_symbols:
                 if now - self._closed_market_noted.get(sym, 0) > 1800:

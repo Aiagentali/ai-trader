@@ -450,6 +450,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       if ($('cfg-tf-mode')) $('cfg-tf-mode').value = trading.timeframe_mode || 'scalp_m5';
       if ($('cfg-exec-type')) $('cfg-exec-type').value = trading.execution_type || 'market';
       if ($('cfg-use-mw')) $('cfg-use-mw').checked = trading.use_market_watch ?? true;
+      if ($('cfg-crypto-enabled')) $('cfg-crypto-enabled').checked = trading.crypto_trading_enabled ?? true;
       if ($('cfg-vol-filter')) $('cfg-vol-filter').checked = trading.volume_filter?.enabled ?? true;
       if ($('cfg-session-filter')) $('cfg-session-filter').checked = trading.session_filter?.enabled ?? false;
       if ($('cfg-order-book')) $('cfg-order-book').checked = trading.check_order_book ?? true;
@@ -462,6 +463,16 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     }
   }
 
+  $('cfg-crypto-enabled')?.addEventListener('change', async () => {
+    const enabled = $('cfg-crypto-enabled').checked;
+    try {
+      await api('/api/config/full', { trading: { crypto_trading_enabled: enabled } });
+      notice(enabled ? 'ترید رمز ارزها (Crypto) روشن شد.' : 'ترید رمز ارزها (Crypto) خاموش شد.');
+    } catch (e) {
+      notice(e.message, true);
+    }
+  });
+
   $('save-strategy-btn')?.addEventListener('click', async () => {
     const btn = $('save-strategy-btn');
     btn.disabled = true;
@@ -473,6 +484,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
           timeframe_mode: $('cfg-tf-mode')?.value || 'scalp_m5',
           execution_type: $('cfg-exec-type').value,
           use_market_watch: $('cfg-use-mw').checked,
+          crypto_trading_enabled: $('cfg-crypto-enabled')?.checked ?? true,
           check_order_book: $('cfg-order-book').checked,
           volume_filter: { enabled: $('cfg-vol-filter').checked, min_volume_ratio: 0.85 },
           session_filter: { enabled: $('cfg-session-filter').checked, allowed_sessions: ['london', 'new_york'], block_rollover: true }
