@@ -206,7 +206,12 @@ def api_overview():
                             if close_deals:
                                 exit_p = close_deals[-1].price
                                 pnl_val = round(sum(d.profit + d.swap + d.commission for d in close_deals), 2)
-                                risk_amt = abs(float(db_tr["entry"]) - float(db_tr["stop_loss"])) * float(db_tr["position_size"]) or 1.0
+                                from app.risk.engine import contract_size
+                                s_info = mt5.symbol_info(db_tr["symbol"])
+                                c_size = (getattr(s_info, "trade_contract_size", 0) or 0) if s_info else 0
+                                if c_size <= 0:
+                                    c_size = contract_size(db_tr["symbol"])
+                                risk_amt = abs(float(db_tr["entry"]) - float(db_tr["stop_loss"])) * float(db_tr["position_size"]) * c_size or 1.0
                                 r_m = round(pnl_val / risk_amt, 2) if risk_amt > 0 else 0.0
                                 repo.close_position(tid)
                                 repo.close_trade(tid, exit_p, pnl_val, r_m, "mt5_manual_or_sl_tp_close")
@@ -565,20 +570,29 @@ def api_train_run():
 
 @dashboard.route("/api/config/full", methods=["GET", "POST"])
 def api_config_full():
-    """Load or update settings.yaml directly from the dashboard."""
+    """Load or update settings.yaml and risk.yaml directly from the dashboard."""
     import yaml
-    from app.config.config_loader import SETTINGS_FILE
+    from app.config.config_loader import RISK_FILE, SETTINGS_FILE
     from flask import request
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
             return jsonify({"ok": False, "error": "Invalid JSON object"}), 400
         allowed = {
-            "trading": {"timeframe_mode", "min_rr", "engine", "use_market_watch",
+            "trading": {"timeframe_mode", "min_rr", "adx_min", "engine", "use_market_watch",
                         "crypto_trading_enabled", "check_order_book",
                         "execution_type", "volume_filter", "session_filter"},
             "decision_ai": {"enabled", "model", "min_confidence", "timeout_sec", "fail_closed"},
             "analysis": {"normal_interval_minutes", "watch_interval_minutes"},
+            "shadow_bot": {"enabled", "initial_balance", "use_learned_profiles", "use_ai_lessons"},
+        }
+        allowed_risk = {
+            "max_risk_per_trade", "max_daily_loss", "max_open_positions",
+            "max_correlated_exposure", "min_rr", "max_spread_multiplier",
+            "max_drawdown", "drawdown_baseline_equity", "max_consecutive_losses",
+            "allow_micro_lot_small_account", "max_small_account_risk_pct",
+            "max_small_account_daily_loss", "max_total_open_risk_pct",
+            "min_trading_balance",
         }
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
@@ -590,11 +604,78 @@ def api_config_full():
 
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             yaml.safe_dump(cfg, f, default_flow_style=False, allow_unicode=True)
+
+        if "risk" in data and isinstance(data["risk"], dict):
+            with open(RISK_FILE, "r", encoding="utf-8") as f:
+                rcfg = yaml.safe_load(f) or {}
+            r_filtered = {k: v for k, v in data["risk"].items() if k in allowed_risk}
+            rcfg.setdefault("risk", {}).update(r_filtered)
+            with open(RISK_FILE, "w", encoding="utf-8") as f:
+                yaml.safe_dump(rcfg, f, default_flow_style=False, allow_unicode=True)
+
         return jsonify({"ok": True, "message": "Settings updated successfully"})
 
     with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
+    with open(RISK_FILE, "r", encoding="utf-8") as f:
+        rcfg = yaml.safe_load(f) or {}
+    cfg["risk"] = rcfg.get("risk", {})
     return jsonify(cfg)
+
+
+@dashboard.route("/api/shadow", methods=["GET"])
+def api_shadow_status():
+    """Return side-by-side comparison of Main Bot vs Trained Shadow Bot."""
+    from pathlib import Path
+    import json as _json
+    from app.config.config_loader import load_settings
+    repo = _get_repo()
+    cfg = load_settings()
+    sh_cfg = cfg.get("shadow_bot", {})
+    init_bal = float(sh_cfg.get("initial_balance", 30.0))
+    sh_stats = repo.shadow_stats(initial_balance=init_bal)
+
+    # Main bot weekly/overall stats from trades table
+    closed_main = repo.conn.execute(
+        "SELECT profit_loss FROM trades WHERE status='closed'"
+    ).fetchall()
+    m_pnls = [float(r["profit_loss"] or 0.0) for r in closed_main]
+    m_wins = [p for p in m_pnls if p > 0]
+    m_losses = [p for p in m_pnls if p < 0]
+    m_gp = sum(m_wins)
+    m_gl = abs(sum(m_losses))
+    main_stats = {
+        "total_trades": len(m_pnls),
+        "wins": len(m_wins),
+        "losses": len(m_losses),
+        "win_rate": round((len(m_wins) / len(m_pnls)) * 100, 1) if m_pnls else 0.0,
+        "net_pnl": round(sum(m_pnls), 2),
+        "profit_factor": round(m_gp / m_gl, 2) if m_gl > 0 else (99.0 if m_gp > 0 else 0.0),
+        "open_count": len(repo.open_positions()),
+    }
+
+    profiles = {}
+    p_path = Path(current_app.config.get("PANEL_ROOT", ".")) / "data" / "learned_profiles.json"
+    if p_path.exists():
+        try:
+            profiles = _json.loads(p_path.read_text(encoding="utf-8"))
+        except Exception:
+            profiles = {}
+
+    return jsonify({
+        "config": sh_cfg,
+        "shadow": sh_stats,
+        "main": main_stats,
+        "learned_profiles": profiles,
+    })
+
+
+@dashboard.route("/api/shadow/reset", methods=["POST"])
+def api_shadow_reset():
+    """Reset shadow bot paper-trading history for a fresh weekly comparison."""
+    repo = _get_repo()
+    repo.reset_shadow_account()
+    return jsonify({"ok": True, "message": "Shadow bot history reset"})
 
 
 @dashboard.route("/api/reports/weekly")

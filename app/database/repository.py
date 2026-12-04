@@ -17,6 +17,22 @@ class Repository:
     def __init__(self, db_path: str = None):
         init_db(db_path)
         self.conn = get_connection(db_path)
+        self._ensure_shadow_tables()
+
+    def _ensure_shadow_tables(self):
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS shadow_positions ("
+            "ticket TEXT PRIMARY KEY, symbol TEXT, direction TEXT, volume REAL, "
+            "entry_price REAL, stop_loss REAL, take_profit REAL, opened_ts TEXT, status TEXT)"
+        )
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS shadow_trades ("
+            "trade_id TEXT PRIMARY KEY, opened_ts TEXT, exit_ts TEXT, symbol TEXT, "
+            "direction TEXT, entry REAL, stop_loss REAL, take_profit REAL, "
+            "position_size REAL, exit_price REAL, profit_loss REAL, r_multiple REAL, "
+            "exit_reason TEXT, setup TEXT, adx REAL, ai_lessons TEXT, status TEXT)"
+        )
+        self.conn.commit()
 
     def close(self):
         self.conn.close()
@@ -249,4 +265,89 @@ class Repository:
         self.conn.execute(
             "INSERT INTO system_events(ts, event, payload) VALUES (?,?,?)",
             (utcnow(), event, _j(payload or {})))
+        self.conn.commit()
+
+    # ---- shadow (trained paper-trading) bot ----
+    def save_shadow_position(self, pos: dict):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO shadow_positions("
+            "ticket, symbol, direction, volume, entry_price, stop_loss, take_profit, opened_ts, status) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (str(pos["ticket"]), pos["symbol"], pos["direction"], pos["volume"],
+             pos["entry_price"], pos.get("stop_loss"), pos.get("take_profit"),
+             pos.get("opened_ts") or utcnow(), pos.get("status", "open")),
+        )
+        self.conn.commit()
+
+    def open_shadow_positions(self, symbol: str = None):
+        if symbol:
+            rows = self.conn.execute(
+                "SELECT * FROM shadow_positions WHERE status='open' AND symbol=?", (symbol,)
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM shadow_positions WHERE status='open'"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def close_shadow_position(self, ticket: str):
+        self.conn.execute(
+            "UPDATE shadow_positions SET status='closed' WHERE ticket=?", (str(ticket),)
+        )
+        self.conn.commit()
+
+    def save_shadow_trade(self, trade: dict):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO shadow_trades("
+            "trade_id, opened_ts, symbol, direction, entry, stop_loss, take_profit, "
+            "position_size, setup, adx, ai_lessons, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (str(trade["trade_id"]), trade.get("opened_ts") or utcnow(),
+             trade["symbol"], trade["direction"], trade["entry"],
+             trade.get("stop_loss"), trade.get("take_profit"),
+             trade["position_size"], trade.get("setup"), trade.get("adx"),
+             _j(trade.get("ai_lessons") or []), trade.get("status", "open")),
+        )
+        self.conn.commit()
+
+    def close_shadow_trade(self, trade_id: str, exit_price: float, profit_loss: float,
+                           r_multiple: float, exit_reason: str):
+        self.conn.execute(
+            "UPDATE shadow_trades SET exit_ts=?, exit_price=?, profit_loss=?, "
+            "r_multiple=?, exit_reason=?, status='closed' WHERE trade_id=?",
+            (utcnow(), exit_price, profit_loss, r_multiple, exit_reason, str(trade_id)),
+        )
+        self.conn.commit()
+
+    def shadow_stats(self, initial_balance: float = 30.0) -> dict:
+        closed = self.conn.execute(
+            "SELECT * FROM shadow_trades WHERE status='closed' ORDER BY exit_ts DESC"
+        ).fetchall()
+        closed_list = [dict(r) for r in closed]
+        open_pos = self.open_shadow_positions()
+        net_pnl = round(sum(float(r.get("profit_loss") or 0.0) for r in closed_list), 2)
+        wins = [r for r in closed_list if (r.get("profit_loss") or 0.0) > 0]
+        losses = [r for r in closed_list if (r.get("profit_loss") or 0.0) < 0]
+        gp = sum(float(r.get("profit_loss") or 0.0) for r in wins)
+        gl = abs(sum(float(r.get("profit_loss") or 0.0) for r in losses))
+        pf = round(gp / gl, 2) if gl > 0 else (99.0 if gp > 0 else 0.0)
+        wr = round((len(wins) / len(closed_list)) * 100, 1) if closed_list else 0.0
+        cur_bal = round(float(initial_balance) + net_pnl, 2)
+        ret_pct = round((net_pnl / initial_balance) * 100, 2) if initial_balance > 0 else 0.0
+        return {
+            "initial_balance": round(float(initial_balance), 2),
+            "current_balance": cur_bal,
+            "net_pnl": net_pnl,
+            "return_pct": ret_pct,
+            "total_trades": len(closed_list),
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate": wr,
+            "profit_factor": pf,
+            "open_positions": open_pos,
+            "recent_trades": closed_list[:30],
+        }
+
+    def reset_shadow_account(self):
+        self.conn.execute("DELETE FROM shadow_positions")
+        self.conn.execute("DELETE FROM shadow_trades")
         self.conn.commit()

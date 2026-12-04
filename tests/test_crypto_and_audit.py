@@ -356,3 +356,81 @@ def test_crypto_trading_toggle_skips_crypto_when_disabled(tmp_path):
     repo.close()
 
 
+def test_shadow_bot_paper_trades_without_touching_main_positions(tmp_path):
+    from app.database.repository import Repository
+    from app.agent.shadow import ShadowBot
+
+    class _TrendFeed:
+        def get_candles(self, sym, tf, count):
+            base = 1.1000
+            bars = []
+            for i in range(60):
+                c = base + i * 0.0005
+                bars.append({"time": f"2026-12-01T10:{i%60:02d}:00Z", "open": c - 0.0002,
+                             "high": c + 0.0004, "low": c - 0.0004, "close": c, "tick_volume": 600})
+            return bars[-count:]
+        def get_tick(self, sym):
+            return {"bid": 1.1300, "ask": 1.1302}
+        def get_spread(self, sym):
+            return 0.0002
+        def get_symbol_info(self, sym):
+            return {"trade_contract_size": 100_000.0}
+
+    repo = Repository(str(tmp_path / "shadow.db"))
+    sh = ShadowBot(_TrendFeed(), repo, {"max_risk_per_trade": 0.005, "allow_micro_lot_small_account": True,
+                                        "max_small_account_risk_pct": 0.10, "max_open_positions": 5,
+                                        "min_trading_balance": 12.0},
+                   {"trading": {"timeframe_mode": "standard_m15", "crypto_trading_enabled": False},
+                    "shadow_bot": {"enabled": True, "initial_balance": 30.0}})
+    # Directly verify shadow DB stats & reset
+    repo.save_shadow_position({
+        "ticket": "SHD-1", "symbol": "EURUSD", "direction": "BUY",
+        "volume": 0.01, "entry_price": 1.1000, "stop_loss": 1.0980, "take_profit": 1.1040,
+    })
+    repo.save_shadow_trade({
+        "trade_id": "SHD-1", "symbol": "EURUSD", "direction": "BUY",
+        "entry": 1.1000, "stop_loss": 1.0980, "take_profit": 1.1040, "position_size": 0.01,
+    })
+    sh._check_sl_tp()  # bid 1.1300 >= tp 1.1040 -> closes with profit
+    stats = repo.shadow_stats(initial_balance=30.0)
+    assert stats["total_trades"] == 1
+    assert stats["net_pnl"] > 0
+    assert repo.open_positions() == []  # Main Bot positions untouched
+    repo.reset_shadow_account()
+    assert repo.shadow_stats(30.0)["total_trades"] == 0
+    repo.close()
+
+
+def test_ai_review_backtest_extracts_lessons():
+    from app.strategy.trainer import _ai_review_backtest
+
+    class _FakeAI:
+        def chat(self, system, user, model, max_tokens=350, temperature=0.2):
+            return {"content": '{"lessons": ["از ترید در سشن رنج خودداری شود", "حداقل ADX روی 20 بماند"]}'}
+
+    lessons = _ai_review_backtest(
+        "EURUSD",
+        {"adx_min": 20.0},
+        {"win_rate": 60.0, "profit_factor": 1.8, "net_profit": 5.0,
+         "max_drawdown_percent": 4.0, "trades": [{"direction": "BUY", "pnl": 2.0, "outcome": "WIN"}]},
+        ai_client=_FakeAI(),
+    )
+    assert len(lessons) == 2
+    assert "ADX" in lessons[1]
+
+
+def test_dashboard_shadow_api_and_config_full(tmp_path):
+    from app.dashboard.server import create_app
+
+    app = create_app({"TESTING": True, "DB_PATH": str(tmp_path / "srv.db")})
+    client = app.test_client()
+    r = client.get("/api/shadow")
+    assert r.status_code == 200
+    data = r.get_json()
+    assert "shadow" in data and "main" in data
+    r2 = client.get("/api/config/full")
+    assert r2.status_code == 200
+    assert "risk" in r2.get_json()
+
+
+

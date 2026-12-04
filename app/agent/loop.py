@@ -50,9 +50,12 @@ class Agent:
         engine_cfg = self.settings.get("trading", {}).get("engine")
         self.engine_mode = engine_cfg if engine_cfg else ("ai" if self.ai else "quant")
         from app.strategy.quant_engine import QuantEngine
-        self.quant = QuantEngine(settings=self.settings)
+        use_profiles = bool(self.settings.get("trading", {}).get("use_learned_profiles", False))
+        self.quant = QuantEngine(settings=self.settings, use_learned_profiles=use_profiles)
         from app.strategy.decision_ai import DecisionAI
         self.decision_ai = DecisionAI(settings=self.settings, client=self.ai)
+        from app.agent.shadow import ShadowBot
+        self.shadow_bot = ShadowBot(self.feed, self.repo, getattr(self.risk, "cfg", {}), self.settings)
 
     def run_forever(self, initial_interval_sec: int = 10):
         """Main persistent loop. Runs until process killed."""
@@ -129,9 +132,18 @@ class Agent:
         crypto_enabled = self.settings.get("trading", {}).get("crypto_trading_enabled", True)
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             try:
-                from app.config.config_loader import load_settings
+                from app.config.config_loader import load_settings, load_risk
                 live_cfg = load_settings()
+                self.settings = live_cfg
+                if hasattr(self, "quant"):
+                    self.quant.settings = live_cfg
+                self.engine_mode = live_cfg.get("trading", {}).get("engine") or self.engine_mode
                 crypto_enabled = live_cfg.get("trading", {}).get("crypto_trading_enabled", crypto_enabled)
+                live_risk = load_risk()
+                if self.risk and live_risk:
+                    self.risk.cfg = live_risk.get("risk", live_risk)
+                if hasattr(self, "shadow_bot"):
+                    self.shadow_bot.reload(live_cfg, live_risk)
             except Exception:
                 pass
         self._crypto_enabled = bool(crypto_enabled)
@@ -142,6 +154,12 @@ class Agent:
             except Exception as exc:
                 log.exception(f"{sym} | per-symbol tick error: {exc}")
                 continue
+
+        if hasattr(self, "shadow_bot") and not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                self.shadow_bot.tick(self.symbols)
+            except Exception as exc:
+                log.warning(f"shadow_bot tick error: {exc}")
 
     def _tick_symbol(self, sym, now, open_positions, open_symbols, is_market_open, is_crypto_symbol, datetime, timezone):
             # --- crypto trading toggle ---
@@ -212,8 +230,8 @@ class Agent:
                     "normal_interval_minutes", default_interval)
                 self._normal_queue[sym] = now + interval_min * 60
 
-            # --- analyze & decide (Quant vs AI) ---
-            if self.engine_mode == "quant" or not self.ai:
+            # --- analyze & decide (Quant / Hybrid vs full AI) ---
+            if self.engine_mode in ("quant", "hybrid") or not self.ai:
                 self.state = AgentState.ANALYZING
                 decision = self.quant.analyze_symbol(sym, self.feed)
             else:

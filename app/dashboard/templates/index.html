@@ -55,6 +55,13 @@
         <span class="nav-title">لاگ و عیب‌یابی</span>
         <kbd class="keycap">4</kbd>
       </button>
+      <button type="button" class="nav-item" data-tab="shadow">
+        <span class="nav-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>
+        </span>
+        <span class="nav-title">بات Train شده (مقایسه)</span>
+        <kbd class="keycap">5</kbd>
+      </button>
     </nav>
 
     <div class="sidebar-footer">
@@ -212,15 +219,25 @@
         <article class="panel">
           <div class="panel-head">
             <h2 class="panel-title">استراتژی و مدیریت ریسک</h2>
-            <span class="meta-text">حساب دمو</span>
+            <span class="meta-text">کنترل دستی + پیش‌فرض‌ها</span>
           </div>
 
           <form id="strategy-settings" autocomplete="off" class="form-stack">
             <div class="field">
+              <label>پریست‌های پیشنهادی (تنظیم خودکار با یک کلیک)</label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                <button type="button" class="btn btn-sm" id="preset-recommended-btn">پیشنهادی (متعادل M15)</button>
+                <button type="button" class="btn btn-sm" id="preset-small-btn">حساب کوچک (&lt;$50)</button>
+                <button type="button" class="btn btn-sm" id="preset-conservative-btn">محافظه‌کار</button>
+              </div>
+            </div>
+
+            <div class="field">
               <label for="cfg-engine">موتور تصمیم‌گیری</label>
               <select id="cfg-engine" name="engine" class="input-ctrl">
-                <option value="quant">کوانت محض (ریاضیاتی ۱۰۰٪)</option>
-                <option value="hybrid">هیبرید (کوانت + تاییدیه Gemini Decision 1)</option>
+                <option value="quant">کوانت (ریاضیاتی + تاییدیه اختیاری Decision AI)</option>
+                <option value="hybrid">هیبرید (کوانت + Decision AI اجباری)</option>
+                <option value="ai">هوش مصنوعی کامل (مصرف توکن بالا)</option>
               </select>
             </div>
 
@@ -280,8 +297,51 @@
               <input type="checkbox" id="cfg-order-book" name="check_order_book" class="chk-ctrl" checked>
             </label>
 
+            <div class="two-col-grid" style="gap:10px;">
+              <div class="field">
+                <label for="cfg-min-rr">حداقل نسبت R:R</label>
+                <input type="number" step="0.1" min="1.0" max="5.0" id="cfg-min-rr" class="input-ctrl num" dir="ltr" value="1.5">
+              </div>
+              <div class="field">
+                <label for="cfg-adx-min">حداقل ADX</label>
+                <input type="number" step="0.5" min="12" max="35" id="cfg-adx-min" class="input-ctrl num" dir="ltr" value="18">
+              </div>
+              <div class="field">
+                <label for="cfg-risk-pct">ریسک هر معامله (%)</label>
+                <input type="number" step="0.1" min="0.1" max="5.0" id="cfg-risk-pct" class="input-ctrl num" dir="ltr" value="0.5">
+              </div>
+              <div class="field">
+                <label for="cfg-micro-risk-pct">سقف میکرو-لات حساب کوچک (%)</label>
+                <input type="number" step="0.5" min="1" max="20" id="cfg-micro-risk-pct" class="input-ctrl num" dir="ltr" value="8">
+              </div>
+              <div class="field">
+                <label for="cfg-max-open">حداکثر پوزیشن باز هم‌زمان</label>
+                <input type="number" step="1" min="1" max="15" id="cfg-max-open" class="input-ctrl num" dir="ltr" value="5">
+              </div>
+              <div class="field">
+                <label for="cfg-max-corr">حداکثر همبستگی ارزی</label>
+                <input type="number" step="1" min="1" max="10" id="cfg-max-corr" class="input-ctrl num" dir="ltr" value="2">
+              </div>
+              <div class="field">
+                <label for="cfg-max-cons-loss">حد باخت متوالی روزانه</label>
+                <input type="number" step="1" min="1" max="10" id="cfg-max-cons-loss" class="input-ctrl num" dir="ltr" value="3">
+              </div>
+              <div class="field">
+                <label for="cfg-max-dd">حداکثر افت سرمایه (%)</label>
+                <input type="number" step="1" min="2" max="50" id="cfg-max-dd" class="input-ctrl num" dir="ltr" value="10">
+              </div>
+              <div class="field">
+                <label for="cfg-dd-baseline">مبنای افت سرمایه ($)</label>
+                <input type="number" step="0.01" min="0" id="cfg-dd-baseline" class="input-ctrl num" dir="ltr" placeholder="خودکار">
+              </div>
+              <div class="field">
+                <label for="cfg-min-bal">حداقل موجودی بقا ($)</label>
+                <input type="number" step="1" min="0" id="cfg-min-bal" class="input-ctrl num" dir="ltr" value="12">
+              </div>
+            </div>
+
             <div class="form-footer">
-              <button type="button" class="btn btn-primary" id="save-strategy-btn">ذخیره تنظیمات استراتژی</button>
+              <button type="button" class="btn btn-primary" id="save-strategy-btn">ذخیره تنظیمات استراتژی و ریسک</button>
             </div>
           </form>
         </article>
@@ -309,7 +369,9 @@
             <div class="field">
               <label for="cfg-ai-model">مدل فعال</label>
               <select id="cfg-ai-model" name="decision_ai_model" class="input-ctrl">
-                <option value="gemini-decision-1">Gemini Decision 1</option>
+                <option value="gemini-decision-1">Gemini Decision 1 (پیشنهادی)</option>
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+                <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
                 <option value="gemini-flash-lite-latest">Gemini Flash Lite</option>
               </select>
             </div>
@@ -449,6 +511,59 @@
       <article class="panel">
         <div class="panel-head"><h2 class="panel-title">سلامت و عیب‌یابی سیستم</h2></div>
         <div id="diagnostics" class="table-wrap dock-scroll"></div>
+      </article>
+    </section>
+
+    <!-- TAB 5: SHADOW TRAINED BOT COMPARISON -->
+    <section id="shadow" class="tab-pane" hidden>
+      <div class="two-col-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">تنظیمات بات Train شده (شبیه‌ساز داخلی)</h2>
+            <span class="meta-text">بدون ارسال سفارش به MT5</span>
+          </div>
+          <div class="form-stack">
+            <label class="switch-row" for="cfg-shadow-enabled">
+              <span>
+                <strong>اجرای موازی بات Train شده</strong>
+                <small>با قیمت واقعی لایو و پروفایل‌های آموزش‌دیده بک‌تست فقط در پنل معامله باز می‌کند</small>
+              </span>
+              <input type="checkbox" id="cfg-shadow-enabled" class="chk-ctrl" checked>
+            </label>
+            <div class="field">
+              <label for="cfg-shadow-balance">موجودی اولیه مجازی ($)</label>
+              <input type="number" step="1" min="10" id="cfg-shadow-balance" class="input-ctrl num" dir="ltr" value="30">
+            </div>
+            <div class="form-footer" style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-primary" id="save-shadow-btn">ذخیره تنظیمات بات دوم</button>
+              <button type="button" class="btn btn-ghost" id="reset-shadow-btn">شروع مجدد هفته (ریست)</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">مقایسه عملکرد: بات اصلی vs بات Train شده</h2>
+            <span class="meta-text">ارزیابی هفتگی</span>
+          </div>
+          <div id="shadow-compare-grid" class="kpi-grid"></div>
+        </article>
+      </div>
+
+      <div class="two-col-grid">
+        <article class="panel">
+          <div class="panel-head"><h2 class="panel-title">پوزیشن‌های باز بات Train شده (مجازی)</h2></div>
+          <div id="shadow-open" class="table-wrap dock-scroll"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head"><h2 class="panel-title">پروفایل‌ها و درس‌های آموخته‌شده AI</h2></div>
+          <div id="shadow-profiles" class="table-wrap dock-scroll"></div>
+        </article>
+      </div>
+
+      <article class="panel">
+        <div class="panel-head"><h2 class="panel-title">تاریخچه معاملات بات Train شده</h2></div>
+        <div id="shadow-trades" class="table-wrap dock-scroll"></div>
       </article>
     </section>
 

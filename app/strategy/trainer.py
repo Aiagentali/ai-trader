@@ -181,12 +181,18 @@ def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: flo
     if tf_mode == "scalp_m5" and candles_m5 and len(candles_m5) >= 100:
         bars = candles_m5
         is_scalp = True
+    elif candles_m15 and len(candles_m15) >= 80:
+        bars = candles_m15
+        is_scalp = False
+    elif candles_m5 and len(candles_m5) >= 80:
+        bars = candles_m5
+        is_scalp = True
     else:
         bars = candles_m15
         is_scalp = False
 
     if not bars or len(bars) < 80:
-        return {"error": "Insufficient candle data for backtest", "total_trades": 0}
+        return {"symbol": symbol, "error": "Insufficient candle data for backtest", "total_trades": 0}
 
     s_upper = symbol.upper()
     if "BTC" in s_upper:
@@ -337,8 +343,48 @@ def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: flo
     }
 
 
+def _ai_review_backtest(symbol: str, best_params: dict, oos_result: dict, ai_client=None) -> list:
+    """Ask Gemini/AI to review out-of-sample backtest trades and extract actionable lessons."""
+    trades = oos_result.get("trades") or []
+    if not trades:
+        return []
+    try:
+        if ai_client is None:
+            if not os.environ.get("AI_API_KEY"):
+                return []
+            from app.ai.client import get_provider
+            ai_client = get_provider()
+        model = os.environ.get("AI_MODEL_NORMAL", "gemini-2.5-flash")
+        sample = trades[-20:]
+        summary = {
+            "symbol": symbol,
+            "params": best_params,
+            "win_rate": oos_result.get("win_rate"),
+            "profit_factor": oos_result.get("profit_factor"),
+            "net_profit": oos_result.get("net_profit"),
+            "max_drawdown_percent": oos_result.get("max_drawdown_percent"),
+            "recent_trades": [
+                {k: t.get(k) for k in ("direction", "entry_time", "exit_time", "pnl", "outcome")}
+                for t in sample
+            ],
+        }
+        system = (
+            "You are a quantitative trading coach. Analyze these backtest results and return ONLY a JSON object "
+            'with key "lessons": a list of 2-3 concise, actionable rules (in Persian) for improving live trading.'
+        )
+        user = json.dumps(summary, ensure_ascii=False)
+        resp = ai_client.chat(system, user, model, max_tokens=350, temperature=0.2)
+        from app.ai.schemas import parse_json
+        parsed = parse_json(resp.get("content", ""))
+        raw_lessons = parsed.get("lessons") or []
+        return [str(x).strip() for x in raw_lessons if str(x).strip()][:4]
+    except Exception as exc:
+        log.warning(f"AI backtest review skipped for {symbol}: {exc}")
+        return []
+
+
 def self_train_and_optimize(symbol: str, count: int = 2000, initial_balance: float = 30.0,
-                            repo=None) -> dict:
+                            repo=None, ai_client=None) -> dict:
     """Weekend Self-Training: Walk-Forward parameter tuning with 70/30 out-of-sample gate."""
     log.info(f"Starting Self-Training Engine for {symbol} on {count} candles...")
 
@@ -428,6 +474,9 @@ def self_train_and_optimize(symbol: str, count: int = 2000, initial_balance: flo
     lessons = [
         f"On {symbol}, train PF={train_pf}, out-of-sample PF={oos_pf} (OOS PnL={oos_pnl}).",
     ]
+    ai_lessons = _ai_review_backtest(symbol, best_params, oos_result, ai_client=ai_client)
+    if ai_lessons:
+        lessons.extend(ai_lessons)
 
     profiles_saved = False
     if passes_oos:
@@ -452,14 +501,15 @@ def self_train_and_optimize(symbol: str, count: int = 2000, initial_balance: flo
                 "max_drawdown_percent": oos_result.get("max_drawdown_percent"),
                 "total_trades": oos_result.get("total_trades"),
             },
-            "lessons": lessons
+            "lessons": lessons,
+            "ai_lessons": ai_lessons,
         }
-        profiles_path.write_text(json.dumps(profiles, indent=2), encoding="utf-8")
+        profiles_path.write_text(json.dumps(profiles, ensure_ascii=False, indent=2), encoding="utf-8")
         profiles_saved = True
 
     if repo:
         try:
-            repo.log_event("trainer_run", {"symbol": symbol, "passes_oos": passes_oos, "oos_pf": oos_pf})
+            repo.log_event("trainer_run", {"symbol": symbol, "passes_oos": passes_oos, "oos_pf": oos_pf, "ai_lessons": len(ai_lessons)})
         except Exception:
             pass
 
@@ -475,5 +525,6 @@ def self_train_and_optimize(symbol: str, count: int = 2000, initial_balance: flo
         "max_drawdown": oos_result.get("max_drawdown"),
         "total_trades": oos_result.get("total_trades"),
         "equity_curve": oos_result.get("equity_curve", []),
-        "lessons": lessons
+        "lessons": lessons,
+        "ai_lessons": ai_lessons,
     }

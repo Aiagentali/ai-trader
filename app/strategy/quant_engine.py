@@ -39,10 +39,15 @@ def is_index_symbol(symbol: str) -> bool:
 class QuantEngine:
     """Mathematical trading engine that generates validated trade decisions without AI."""
 
-    def __init__(self, settings: dict = None, min_rr: float = 1.8, learned_profiles: dict = None):
+    def __init__(self, settings: dict = None, min_rr: float = 1.8,
+                 learned_profiles: dict = None, use_learned_profiles: bool = True):
         self.settings = settings or {}
         self.min_rr = min_rr
-        self.learned_profiles = learned_profiles if learned_profiles is not None else self._load_learned_profiles()
+        self.use_learned_profiles = use_learned_profiles
+        if not use_learned_profiles:
+            self.learned_profiles = {}
+        else:
+            self.learned_profiles = learned_profiles if learned_profiles is not None else self._load_learned_profiles()
 
     def _load_learned_profiles(self) -> dict:
         try:
@@ -61,7 +66,7 @@ class QuantEngine:
         """Analyze a symbol using multi-timeframe candle data from feed."""
         analyzed_at = datetime.now(timezone.utc).isoformat()
         profile = (self.learned_profiles or {}).get(symbol, {}).get("params", {})
-        adx_min = profile.get("adx_min", 18.0)
+        adx_min = profile.get("adx_min", self.settings.get("trading", {}).get("adx_min", 18.0))
         min_rr = profile.get("min_rr", self.settings.get("trading", {}).get("min_rr", self.min_rr))
 
         tf_mode = self.settings.get("trading", {}).get("timeframe_mode", "standard_m15")

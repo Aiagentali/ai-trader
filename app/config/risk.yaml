@@ -6,8 +6,8 @@ risk:
   min_rr: 1.5
   max_spread_multiplier: 3.0    # reject if spread > 3x normal
   max_drawdown: 0.10
-  drawdown_baseline_equity: null        # optional peak override for a fresh test week
-  max_consecutive_losses: 2             # Two-Strike Rule: halt for today after 2 consecutive losses
+  drawdown_baseline_equity: 28.06       # baseline anchored to current balance ($28.06)
+  max_consecutive_losses: 3             # Halt for today after 3 consecutive losses
   # Small-account (<$200) micro-lot regime: 0.01 lot can risk up to 8% per trade & 12% daily
   allow_micro_lot_small_account: true   # enables 0.01 micro-lot for balances < $200
   max_small_account_risk_pct: 0.08      # max 8% dollar loss cap per micro trade

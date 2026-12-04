@@ -445,9 +445,10 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       const cfg = await api('/api/config/full');
       const trading = cfg.trading || {};
       const ai = cfg.decision_ai || {};
+      const risk = cfg.risk || {};
 
       if ($('cfg-engine')) $('cfg-engine').value = trading.engine || 'quant';
-      if ($('cfg-tf-mode')) $('cfg-tf-mode').value = trading.timeframe_mode || 'scalp_m5';
+      if ($('cfg-tf-mode')) $('cfg-tf-mode').value = trading.timeframe_mode || 'standard_m15';
       if ($('cfg-exec-type')) $('cfg-exec-type').value = trading.execution_type || 'market';
       if ($('cfg-use-mw')) $('cfg-use-mw').checked = trading.use_market_watch ?? true;
       if ($('cfg-crypto-enabled')) $('cfg-crypto-enabled').checked = trading.crypto_trading_enabled ?? true;
@@ -455,9 +456,20 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       if ($('cfg-session-filter')) $('cfg-session-filter').checked = trading.session_filter?.enabled ?? false;
       if ($('cfg-order-book')) $('cfg-order-book').checked = trading.check_order_book ?? true;
 
+      if ($('cfg-min-rr')) $('cfg-min-rr').value = risk.min_rr ?? trading.min_rr ?? 1.5;
+      if ($('cfg-adx-min')) $('cfg-adx-min').value = trading.adx_min ?? 18.0;
+      if ($('cfg-risk-pct')) $('cfg-risk-pct').value = ((risk.max_risk_per_trade ?? 0.005) * 100).toFixed(2);
+      if ($('cfg-micro-risk-pct')) $('cfg-micro-risk-pct').value = ((risk.max_small_account_risk_pct ?? 0.08) * 100).toFixed(1);
+      if ($('cfg-max-open')) $('cfg-max-open').value = risk.max_open_positions ?? 5;
+      if ($('cfg-max-corr')) $('cfg-max-corr').value = risk.max_correlated_exposure ?? 2;
+      if ($('cfg-max-cons-loss')) $('cfg-max-cons-loss').value = risk.max_consecutive_losses ?? 3;
+      if ($('cfg-max-dd')) $('cfg-max-dd').value = ((risk.max_drawdown ?? 0.10) * 100).toFixed(1);
+      if ($('cfg-dd-baseline')) $('cfg-dd-baseline').value = risk.drawdown_baseline_equity ?? '';
+      if ($('cfg-min-bal')) $('cfg-min-bal').value = risk.min_trading_balance ?? 12.0;
+
       if ($('cfg-ai-enabled')) $('cfg-ai-enabled').checked = ai.enabled ?? true;
       if ($('cfg-ai-model')) $('cfg-ai-model').value = ai.model || 'gemini-decision-1';
-      if ($('cfg-ai-confidence')) $('cfg-ai-confidence').value = ai.min_confidence || 60;
+      if ($('cfg-ai-confidence')) $('cfg-ai-confidence').value = ai.min_confidence || 65;
     } catch (e) {
       console.error('Failed to load settings:', e);
     }
@@ -473,25 +485,62 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     }
   });
 
+  function applyPreset(preset) {
+    if ($('cfg-tf-mode')) $('cfg-tf-mode').value = preset.tf;
+    if ($('cfg-min-rr')) $('cfg-min-rr').value = preset.min_rr;
+    if ($('cfg-adx-min')) $('cfg-adx-min').value = preset.adx_min;
+    if ($('cfg-risk-pct')) $('cfg-risk-pct').value = preset.risk_pct;
+    if ($('cfg-micro-risk-pct')) $('cfg-micro-risk-pct').value = preset.micro_risk_pct;
+    if ($('cfg-max-open')) $('cfg-max-open').value = preset.max_open;
+    if ($('cfg-max-cons-loss')) $('cfg-max-cons-loss').value = preset.max_cons_loss;
+    notice('پریست روی فرم اعمال شد — برای ثبت نهایی دکمه ذخیره را بزنید.');
+  }
+
+  $('preset-recommended-btn')?.addEventListener('click', () => applyPreset({
+    tf: 'standard_m15', min_rr: 1.6, adx_min: 18, risk_pct: 0.5, micro_risk_pct: 8, max_open: 5, max_cons_loss: 3
+  }));
+  $('preset-small-btn')?.addEventListener('click', () => applyPreset({
+    tf: 'standard_m15', min_rr: 1.5, adx_min: 17, risk_pct: 0.5, micro_risk_pct: 10, max_open: 4, max_cons_loss: 3
+  }));
+  $('preset-conservative-btn')?.addEventListener('click', () => applyPreset({
+    tf: 'standard_m15', min_rr: 2.0, adx_min: 22, risk_pct: 0.5, micro_risk_pct: 6, max_open: 3, max_cons_loss: 2
+  }));
+
   $('save-strategy-btn')?.addEventListener('click', async () => {
     const btn = $('save-strategy-btn');
     btn.disabled = true;
     notice('');
     try {
+      const ddBaseRaw = $('cfg-dd-baseline')?.value?.trim();
+      const ddBase = ddBaseRaw ? parseFloat(ddBaseRaw) : null;
+      const minRr = parseFloat($('cfg-min-rr')?.value) || 1.5;
       const payload = {
         trading: {
           engine: $('cfg-engine').value,
-          timeframe_mode: $('cfg-tf-mode')?.value || 'scalp_m5',
+          timeframe_mode: $('cfg-tf-mode')?.value || 'standard_m15',
           execution_type: $('cfg-exec-type').value,
+          min_rr: minRr,
+          adx_min: parseFloat($('cfg-adx-min')?.value) || 18.0,
           use_market_watch: $('cfg-use-mw').checked,
           crypto_trading_enabled: $('cfg-crypto-enabled')?.checked ?? true,
           check_order_book: $('cfg-order-book').checked,
           volume_filter: { enabled: $('cfg-vol-filter').checked, min_volume_ratio: 0.85 },
           session_filter: { enabled: $('cfg-session-filter').checked, allowed_sessions: ['london', 'new_york'], block_rollover: true }
+        },
+        risk: {
+          min_rr: minRr,
+          max_risk_per_trade: (parseFloat($('cfg-risk-pct')?.value) || 0.5) / 100.0,
+          max_small_account_risk_pct: (parseFloat($('cfg-micro-risk-pct')?.value) || 8.0) / 100.0,
+          max_open_positions: parseInt($('cfg-max-open')?.value, 10) || 5,
+          max_correlated_exposure: parseInt($('cfg-max-corr')?.value, 10) || 2,
+          max_consecutive_losses: parseInt($('cfg-max-cons-loss')?.value, 10) || 3,
+          max_drawdown: (parseFloat($('cfg-max-dd')?.value) || 10.0) / 100.0,
+          drawdown_baseline_equity: ddBase,
+          min_trading_balance: parseFloat($('cfg-min-bal')?.value) || 12.0
         }
       };
       await api('/api/config/full', payload);
-      notice('تنظیمات استراتژی ذخیره شد.');
+      notice('تنظیمات استراتژی و مدیریت ریسک ذخیره شد (بدون نیاز به ریستارت اعمال می‌شود).');
     } catch (e) {
       notice(e.message, true);
     } finally {
@@ -1217,6 +1266,136 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     }
   });
 
+  async function refreshShadow() {
+    if (!$('shadow-compare-grid')) return;
+    try {
+      const data = await api('/api/shadow');
+      const sh = data.shadow || {};
+      const mn = data.main || {};
+      const cfg = data.config || {};
+      if ($('cfg-shadow-enabled') && document.activeElement !== $('cfg-shadow-enabled')) {
+        $('cfg-shadow-enabled').checked = cfg.enabled ?? true;
+      }
+      if ($('cfg-shadow-balance') && document.activeElement !== $('cfg-shadow-balance')) {
+        $('cfg-shadow-balance').value = cfg.initial_balance ?? 30;
+      }
+
+      const grid = $('shadow-compare-grid');
+      grid.replaceChildren();
+      const cards = [
+        { k: 'سود بات اصلی (نرمال)', v: `${mn.net_pnl >= 0 ? '+' : '-'}$${Math.abs(mn.net_pnl || 0).toFixed(2)}`, sub: `برد ${mn.win_rate || 0}% | PF ${mn.profit_factor || 0} | ${mn.total_trades || 0} معامله` },
+        { k: 'سود بات Train شده (مجازی)', v: `${sh.net_pnl >= 0 ? '+' : '-'}$${Math.abs(sh.net_pnl || 0).toFixed(2)}`, sub: `موجودی $${(sh.current_balance || 0).toFixed(2)} | برد ${sh.win_rate || 0}% | PF ${sh.profit_factor || 0}` },
+        { k: 'تعداد معاملات Train شده', v: String(sh.total_trades || 0), sub: `برد: ${sh.wins || 0} / باخت: ${sh.losses || 0} | باز: ${(sh.open_positions || []).length}` },
+        { k: 'برنده مقایسه تا این لحظه', v: (sh.net_pnl || 0) > (mn.net_pnl || 0) ? 'بات Train شده' : ((sh.net_pnl || 0) < (mn.net_pnl || 0) ? 'بات اصلی' : 'مساوی'), sub: 'مقایسه خالص سود/زیان' },
+      ];
+      cards.forEach(c => {
+        const div = document.createElement('div');
+        div.className = 'kpi-card';
+        const lbl = document.createElement('span');
+        lbl.className = 'kpi-label';
+        lbl.textContent = c.k;
+        const val = document.createElement('strong');
+        val.className = 'kpi-val num';
+        val.textContent = c.v;
+        const sub = document.createElement('small');
+        sub.className = 'meta-text';
+        sub.textContent = c.sub;
+        div.append(lbl, val, sub);
+        grid.appendChild(div);
+      });
+
+      const mkTbl = (headers, rows) => {
+        const tbl = document.createElement('table');
+        tbl.className = 'data-table';
+        const thead = document.createElement('thead');
+        const trH = document.createElement('tr');
+        headers.forEach(h => {
+          const th = document.createElement('th');
+          th.textContent = h;
+          trH.appendChild(th);
+        });
+        thead.appendChild(trH);
+        const tbody = document.createElement('tbody');
+        if (!rows.length) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = headers.length;
+          td.textContent = 'موردی ثبت نشده است.';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+        } else {
+          rows.forEach(r => {
+            const tr = document.createElement('tr');
+            r.forEach(cell => {
+              const td = document.createElement('td');
+              td.textContent = cell == null ? '' : String(cell);
+              tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+          });
+        }
+        tbl.append(thead, tbody);
+        return tbl;
+      };
+
+      const openWrap = $('shadow-open');
+      if (openWrap) {
+        const openRows = (sh.open_positions || []).map(p => [p.symbol, p.direction, p.volume, p.entry_price, p.stop_loss, p.take_profit]);
+        openWrap.replaceChildren(mkTbl(['نماد', 'جهت', 'حجم', 'ورود', 'SL', 'TP'], openRows));
+      }
+
+      const profWrap = $('shadow-profiles');
+      if (profWrap) {
+        const profs = data.learned_profiles || {};
+        const pRows = Object.values(profs).map(pr => [
+          pr.symbol,
+          (pr.params || {}).adx_min ?? '-',
+          (pr.params || {}).min_rr ?? '-',
+          (pr.metrics || {}).profit_factor ?? '-',
+          ((pr.ai_lessons || pr.lessons || []).slice(-1)[0] || '').slice(0, 80),
+        ]);
+        profWrap.replaceChildren(mkTbl(['نماد', 'ADX', 'R:R', 'OOS PF', 'آخرین درس AI'], pRows));
+      }
+
+      const trWrap = $('shadow-trades');
+      if (trWrap) {
+        const tRows = (sh.recent_trades || []).map(t => [
+          t.symbol, t.direction, t.position_size, t.entry, t.exit_price,
+          `${Number(t.profit_loss || 0) >= 0 ? '+' : ''}$${Number(t.profit_loss || 0).toFixed(2)}`,
+          t.exit_reason || '',
+        ]);
+        trWrap.replaceChildren(mkTbl(['نماد', 'جهت', 'حجم', 'ورود', 'خروج', 'سود/زیان', 'علت'], tRows));
+      }
+    } catch (e) {
+      console.error('Shadow refresh error:', e);
+    }
+  }
+
+  $('save-shadow-btn')?.addEventListener('click', async () => {
+    try {
+      await api('/api/config/full', {
+        shadow_bot: {
+          enabled: $('cfg-shadow-enabled')?.checked ?? true,
+          initial_balance: parseFloat($('cfg-shadow-balance')?.value) || 30.0,
+        }
+      });
+      notice('تنظیمات بات Train شده ذخیره شد.');
+      refreshShadow();
+    } catch (e) {
+      notice(e.message, true);
+    }
+  });
+
+  $('reset-shadow-btn')?.addEventListener('click', async () => {
+    try {
+      await api('/api/shadow/reset', {});
+      notice('تاریخچه بات Train شده برای هفته جدید ریست شد.');
+      refreshShadow();
+    } catch (e) {
+      notice(e.message, true);
+    }
+  });
+
   $('log-copy')?.addEventListener('click', () => {
     const txt = $('process-logs').textContent;
     navigator.clipboard.writeText(txt).then(() => notice('لاگ‌ها کپی شدند.'));
@@ -1227,5 +1406,6 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
   $('refresh')?.addEventListener('click', refresh);
 
   refresh();
-  setInterval(refresh, 4000);
+  refreshShadow();
+  setInterval(() => { refresh(); refreshShadow(); }, 4000);
 });
