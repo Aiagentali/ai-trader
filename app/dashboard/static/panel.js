@@ -856,9 +856,8 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
       tr.appendChild(el('td', 'num', String(trData.exit_price)));
       tr.appendChild(el('td', 'num', String(trData.lots)));
       const pnl = Number(trData.pnl || 0);
-      const isOpenTrade = r.status === 'open' || r.profit_loss == null;
-      const tdPnl = el('td', isOpenTrade ? 'num' : (pnl >= 0 ? 'pill-win num' : 'pill-loss num'));
-      tdPnl.appendChild(isOpenTrade ? el('span', 'meta-text', 'جاری') : bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
+      const tdPnl = el('td', pnl >= 0 ? 'pill-win num' : 'pill-loss num');
+      tdPnl.appendChild(bdi(`${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`));
       tr.appendChild(tdPnl);
       const tdOutcome = el('td');
       tdOutcome.appendChild(el('span', trData.outcome === 'WIN' ? 'pill-win' : 'pill-loss', trData.outcome === 'WIN' ? 'برد' : 'باخت'));
