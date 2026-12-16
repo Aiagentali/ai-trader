@@ -169,13 +169,13 @@ class BacktestEngine:
                 continue
 
             # ---- Check SL/TP for open positions ----
-            from app.risk.engine import contract_size
-            c_size = contract_size(self.symbol)
+            from app.risk.engine import get_usd_per_price_unit
             cur_candle = primary_candles[-1] if primary_candles else None
             c_hi = cur_candle["high"] if cur_candle else tick["bid"]
             c_lo = cur_candle["low"] if cur_candle else tick["bid"]
             closed_this_tick = []
             for pos in open_positions:
+                c_size = get_usd_per_price_unit(self.symbol, feed, pos["entry"])
                 if pos["direction"] == "BUY":
                     if min(tick["bid"], c_lo) <= pos["stop_loss"]:
                         pnl = (pos["stop_loss"] - pos["entry"]) * pos["volume"] * c_size

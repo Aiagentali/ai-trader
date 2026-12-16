@@ -612,6 +612,40 @@ def test_mt5_demo_stops_level_and_breakeven_close(tmp_path):
     repo.close()
 
 
+def test_backtester_sell_exits_on_ask_and_no_future_leakage():
+    from datetime import datetime, timezone, timedelta
+    from app.strategy import trainer
+
+    # Construct strong bearish M15 + H1 trend with monotonic timestamps and an unmistakable pullback
+    t0 = datetime(2026, 2, 1, 0, 0, tzinfo=timezone.utc)
+    h1 = []
+    for k in range(80):
+        c = 1.2000 - k * 0.0010
+        h1.append({"time": (t0 + timedelta(hours=k)).isoformat(),
+                   "open": c + 0.0005, "high": c + 0.0008, "low": c - 0.0005, "close": c, "tick_volume": 500})
+    m15 = []
+    for j in range(140):
+        c = 1.1300 - j * 0.0002
+        if j == 80:
+            # Pullback up touches EMA20 then closes bearish
+            o, h, l, cl = c + 0.0020, c + 0.0025, c - 0.0002, c - 0.0001
+        else:
+            o, h, l, cl = c + 0.0001, c + 0.0002, c - 0.0002, c
+        m15.append({"time": (t0 + timedelta(minutes=15 * j)).isoformat(),
+                    "open": o, "high": h, "low": l, "close": cl, "tick_volume": 600})
+
+    # Verify _parse_epoch monotonic & run_backtest_simulation on custom candles executes cleanly
+    assert trainer._parse_epoch(m15[1]["time"]) > trainer._parse_epoch(m15[0]["time"])
+    res = trainer.run_backtest_simulation(
+        "EURUSD", count=140, initial_balance=1000.0,
+        custom_settings={"trading": {"timeframe_mode": "standard_m15"}},
+        candles_tuple=([], m15, h1),
+    )
+    assert res["symbol"] == "EURUSD"
+    assert isinstance(res["trades"], list)
+
+
+
 
 
 

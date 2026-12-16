@@ -103,10 +103,12 @@ def _generate_synthetic_candles(count: int, symbol: str = "EURUSD"):
     else:
         base, vol, digits = 1.0850, 0.0002, 5
 
+    from datetime import timedelta
     m5, m15, h1 = [], [], []
     import random
     rng = random.Random(42)
     price = base
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
     for i in range(count):
         drift = (vol * 0.4) * math.sin(i / 20.0) + rng.gauss(0, vol * 0.8)
         op = price
@@ -114,8 +116,9 @@ def _generate_synthetic_candles(count: int, symbol: str = "EURUSD"):
         hi = max(op, price) + abs(rng.gauss(0, vol * 0.6))
         lo = min(op, price) - abs(rng.gauss(0, vol * 0.6))
         v_bar = int(abs(rng.gauss(400, 100))) + 80
+        ts = (t0 + timedelta(minutes=5 * i)).strftime("%Y-%m-%dT%H:%M:%SZ")
         candle = {
-            "time": f"2026-01-01T{(i//12)%24:02d}:{(i%12)*5:02d}:00Z",
+            "time": ts,
             "open": round(op, digits), "high": round(hi, digits),
             "low": round(lo, digits), "close": round(price, digits),
             "tick_volume": v_bar
@@ -158,11 +161,24 @@ class SliceFeed:
         return {"bid_volume": 55.0, "ask_volume": 45.0, "imbalance": 0.55}
 
 
+def _parse_epoch(ts_val) -> float:
+    if isinstance(ts_val, (int, float)):
+        return float(ts_val)
+    try:
+        dt = datetime.fromisoformat(str(ts_val).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return 0.0
+
+
 def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: float = 30.0,
                             custom_settings: dict = None, candles_tuple=None) -> dict:
     """Replay candles chronologically without look-ahead bias and simulate trades."""
+    from bisect import bisect_right
     from app.strategy.quant_engine import QuantEngine
-    from app.risk.engine import calc_position_size, pip_size, contract_size
+    from app.risk.engine import calc_position_size, pip_size, get_usd_per_price_unit
 
     if custom_settings is None:
         try:
@@ -172,7 +188,7 @@ def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: flo
             custom_settings = {}
 
     tf_mode = (custom_settings.get("trading") or {}).get("timeframe_mode", "scalp_m5")
-    engine = QuantEngine(settings=custom_settings or {})
+    engine = QuantEngine(settings=custom_settings or {}, use_learned_profiles=False)
 
     if candles_tuple is not None:
         candles_m5, candles_m15, candles_h1 = candles_tuple
@@ -214,82 +230,98 @@ def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: flo
 
     trades = []
     active_trade = None
-    pip = pip_size(symbol)
-    c_size = contract_size(symbol)
+    m15_epochs = [_parse_epoch(c.get("time")) for c in (candles_m15 or [])]
+    h1_epochs = [_parse_epoch(c.get("time")) for c in (candles_h1 or [])]
+
+    def _eval_bar_exit(trade, bar_obj, spr_val):
+        hi, lo = bar_obj["high"], bar_obj["low"]
+        direction = trade["direction"]
+        sl, tp = trade["stop_loss"], trade["take_profit"]
+        lots = trade["lots"]
+        entry = trade["entry_price"]
+        exit_price, outcome = None, None
+        if direction == "BUY":
+            # BUY exits on Bid (no extra spread add needed vs Bid bar)
+            if lo <= sl:
+                exit_price, outcome = sl, "LOSS"
+            elif hi >= tp:
+                exit_price, outcome = tp, "WIN"
+        else:
+            # SELL exits on Ask = Bid + spread
+            if hi + spr_val >= sl:
+                exit_price, outcome = sl, "LOSS"
+            elif lo + spr_val <= tp:
+                exit_price, outcome = tp, "WIN"
+        if exit_price is None:
+            return None
+        diff = (exit_price - entry) if direction == "BUY" else (entry - exit_price)
+        unit_usd = get_usd_per_price_unit(symbol, entry=entry)
+        pnl = round(diff * lots * unit_usd, 2)
+        return {
+            "id": len(trades) + 1,
+            "direction": direction,
+            "entry_time": trade["time"],
+            "exit_time": bar_obj["time"],
+            "entry_price": entry,
+            "exit_price": exit_price,
+            "lots": lots,
+            "pnl": pnl,
+            "outcome": outcome,
+        }
 
     warmup = 50
     for i in range(warmup, len(bars)):
+        bar = bars[i]
+        bar_open_ep = _parse_epoch(bar.get("time"))
+
+        # Strict chronological MTF slicing: only bars that CLOSED <= bar_open_ep (no future leakage)
         if is_scalp:
             curr_m5 = bars[:i]
-            curr_m15 = candles_m15[:max(40, i // 3)]
-            curr_h1 = candles_h1[:max(20, i // 12)]
+            if bar_open_ep > 0 and m15_epochs:
+                m15_end = bisect_right(m15_epochs, bar_open_ep - 900)
+                curr_m15 = candles_m15[:max(1, m15_end)]
+            else:
+                curr_m15 = candles_m15[:max(40, i // 3)]
         else:
             curr_m5 = []
             curr_m15 = bars[:i]
-            curr_h1 = candles_h1[:max(20, i // 4)]
 
-        bar = bars[i]
+        if bar_open_ep > 0 and h1_epochs:
+            h1_end = bisect_right(h1_epochs, bar_open_ep - 3600)
+            curr_h1 = candles_h1[:max(1, h1_end)]
+        else:
+            curr_h1 = candles_h1[:max(20, i // 12 if is_scalp else i // 4)]
+
         feed = SliceFeed(curr_m5, curr_m15, curr_h1, spread=spread)
 
-        # 1. Manage active trade
+        # 1. Manage existing active trade on current bar
         if active_trade:
-            hi, lo = bar["high"], bar["low"]
-            direction = active_trade["direction"]
-            sl, tp = active_trade["stop_loss"], active_trade["take_profit"]
-            lots = active_trade["lots"]
-            entry = active_trade["entry_price"]
-
-            exit_price, outcome = None, None
-            if direction == "BUY":
-                if lo <= sl:
-                    exit_price = sl
-                    outcome = "LOSS"
-                elif hi >= tp:
-                    exit_price = tp
-                    outcome = "WIN"
-            else:
-                if hi >= sl:
-                    exit_price = sl
-                    outcome = "LOSS"
-                elif lo <= tp:
-                    exit_price = tp
-                    outcome = "WIN"
-
-            if exit_price is not None:
-                diff = (exit_price - entry) if direction == "BUY" else (entry - exit_price)
-                pnl = round(diff * lots * c_size, 2)
-                balance = round(balance + pnl, 2)
-                trades.append({
-                    "id": len(trades) + 1,
-                    "direction": direction,
-                    "entry_time": active_trade["time"],
-                    "exit_time": bar["time"],
-                    "entry_price": entry,
-                    "exit_price": exit_price,
-                    "lots": lots,
-                    "pnl": pnl,
-                    "balance": balance,
-                    "outcome": outcome,
-                })
+            closed_rec = _eval_bar_exit(active_trade, bar, spread)
+            if closed_rec is not None:
+                balance = round(balance + closed_rec["pnl"], 2)
+                closed_rec["balance"] = balance
+                trades.append(closed_rec)
                 equity_curve.append({
-                    "point": len(trades),
-                    "balance": balance,
-                    "pnl": pnl,
-                    "time": bar["time"]
+                    "point": len(trades), "balance": balance,
+                    "pnl": closed_rec["pnl"], "time": bar["time"]
                 })
                 active_trade = None
                 continue
 
-        # 2. Look for new trade if flat
+        # 2. Look for new trade if flat (signal uses closed bars[:i]; execution fills on bar[i])
         if active_trade is None and balance >= 10.0:
             dec = engine.analyze_symbol(symbol, feed)
             action = dec.get("decision", "WAIT")
             if action in ("BUY", "SELL"):
-                entry_p = dec["entry"]["price"]
-                sl_p = dec["stop_loss"]
-                tp_p = dec["take_profit"][0]
+                entry_p = (bar["open"] + spread) if action == "BUY" else bar["open"]
+                sl_dist = abs(dec["entry"]["price"] - dec["stop_loss"])
+                tp_dist = abs(dec["take_profit"][0] - dec["entry"]["price"])
+                sl_p = (entry_p - sl_dist) if action == "BUY" else (entry_p + sl_dist)
+                tp_p = (entry_p + tp_dist) if action == "BUY" else (entry_p - tp_dist)
+                unit_usd = get_usd_per_price_unit(symbol, entry=entry_p)
                 lots = calc_position_size(balance, 0.005, entry_p, sl_p, symbol,
-                                          allow_micro=True, max_micro_risk_pct=0.08)
+                                          allow_micro=True, max_micro_risk_pct=0.08,
+                                          usd_per_unit_override=unit_usd)
                 if lots > 0:
                     active_trade = {
                         "direction": action,
@@ -299,6 +331,17 @@ def run_backtest_simulation(symbol: str, count: int = 1500, initial_balance: flo
                         "lots": lots,
                         "time": bar["time"]
                     }
+                    # Also check intra-bar exit on execution bar (conservatively SL before TP)
+                    same_bar_exit = _eval_bar_exit(active_trade, bar, spread)
+                    if same_bar_exit is not None:
+                        balance = round(balance + same_bar_exit["pnl"], 2)
+                        same_bar_exit["balance"] = balance
+                        trades.append(same_bar_exit)
+                        equity_curve.append({
+                            "point": len(trades), "balance": balance,
+                            "pnl": same_bar_exit["pnl"], "time": bar["time"]
+                        })
+                        active_trade = None
 
     # Analytics calculation
     wins = [t for t in trades if t["outcome"] == "WIN"]
