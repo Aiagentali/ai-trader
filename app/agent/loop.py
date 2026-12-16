@@ -47,6 +47,10 @@ class Agent:
         self._acted_candles = {}
         self._loss_cooldown = {}
         self._last_cal_refresh = time.time()
+        self._last_heartbeat = 0.0
+        self._processed_closed_ids = set()
+        from datetime import datetime, timezone
+        self._started_at_iso = datetime.now(timezone.utc).isoformat()
         engine_cfg = self.settings.get("trading", {}).get("engine")
         self.engine_mode = engine_cfg if engine_cfg else ("ai" if self.ai else "quant")
         from app.strategy.quant_engine import QuantEngine
@@ -92,10 +96,30 @@ class Agent:
             return
 
         now = time.time()
+        if not os.environ.get("PYTEST_CURRENT_TEST") and (now - getattr(self, "_last_heartbeat", 0) >= 30):
+            self._last_heartbeat = now
+            try:
+                self.repo.log_event("agent_heartbeat", {"pid": os.getpid()})
+            except Exception:
+                pass
 
         # --- SL/TP hit check first ---
         closed_ids = self.execution.check_sl_tp() or []
+        try:
+            recent_closed = self.repo.conn.execute(
+                "SELECT trade_id FROM trades WHERE status='closed' AND exit_ts >= ? ORDER BY exit_ts DESC LIMIT 10",
+                (self._started_at_iso,),
+            ).fetchall()
+            for row in recent_closed:
+                rtid = row["trade_id"]
+                if rtid not in self._processed_closed_ids and rtid not in closed_ids:
+                    closed_ids.append(rtid)
+        except Exception:
+            pass
         for tid in closed_ids:
+            if tid in self._processed_closed_ids:
+                continue
+            self._processed_closed_ids.add(tid)
             self._post_mortem_loss(tid)
             tr = self.repo.get_trade(tid)
             if tr and (tr.get("profit_loss") or 0) < 0:
@@ -142,6 +166,12 @@ class Agent:
                 live_risk = load_risk()
                 if self.risk and live_risk:
                     self.risk.cfg = live_risk.get("risk", live_risk)
+                if hasattr(self, "decision_ai"):
+                    dai_cfg = live_cfg.get("decision_ai", {})
+                    self.decision_ai.settings = dai_cfg
+                    self.decision_ai.enabled = bool(dai_cfg.get("enabled", False))
+                    self.decision_ai.model = dai_cfg.get("model", self.decision_ai.model)
+                    self.decision_ai.min_confidence = dai_cfg.get("min_confidence", self.decision_ai.min_confidence)
                 if hasattr(self, "shadow_bot"):
                     self.shadow_bot.reload(live_cfg, live_risk)
             except Exception:
@@ -247,27 +277,6 @@ class Agent:
 
             d = decision.get("decision", "WAIT")
 
-            # --- Optional Decision AI Gate (Jev-inspired fast classification) ---
-            if d in ("BUY", "SELL") and getattr(self, "decision_ai", None) and self.decision_ai.enabled:
-                ai_eval = self.decision_ai.evaluate_setup(decision, decision.get("market_context", {}))
-                self.repo.log_ai_request(
-                    f"decision_{sym}", self.decision_ai.model, 0, 0, 0.0, sym,
-                    "error" if ai_eval.get("source") in ("error_fallback", "error_blocked", "fallback_quant") else "ok")
-                stages = decision.setdefault("pipeline_stages", [])
-                if not ai_eval.get("approve", True):
-                    log.info(f"{sym} | Decision AI rejected: {ai_eval.get('reason')}")
-                    d = "WAIT"
-                    decision["decision"] = "WAIT"
-                    reason_str = ai_eval.get("reason", "تایید نشد")
-                    decision["thesis"] = f"[Decision AI: {reason_str}] " + decision.get("thesis", "")
-                    decision["persian_reason"] = f"ستاپ {decision.get('setup', '')} توسط Decision AI رد شد: {reason_str}"
-                    stages.append({"key": "ai", "label": "Decision AI", "status": "fail", "detail": str(reason_str)[:40]})
-                else:
-                    log.info(f"{sym} | Decision AI approved: {ai_eval.get('reason')}")
-                    decision["thesis"] += f" | Decision AI: {ai_eval.get('reason')}"
-                    decision["gemini_prob"] = ai_eval.get("confidence")
-                    stages.append({"key": "ai", "label": "Decision AI", "status": "pass", "detail": f"تایید ({ai_eval.get('confidence')}%)"})
-
             log.info(f"{sym} | state={self.state.value} | decision={d} | "
                      f"confidence={decision.get('confidence')}")
 
@@ -329,42 +338,75 @@ class Agent:
                 account = self.feed.get_account_info()
                 risk_result = self.risk.validate(decision, account)
                 stages = decision.setdefault("pipeline_stages", [])
-                if risk_result.approved:
-                    stages.append({"key": "risk", "label": "ریسک و اسپرد", "status": "pass",
-                                   "detail": f"{risk_result.calculated_lots} lot ({risk_result.risk_percent}%)"})
-                else:
+                if not risk_result.approved:
+                    if ctime:
+                        self._acted_candles[sym] = ctime
                     stages.append({"key": "risk", "label": "ریسک و اسپرد", "status": "fail",
                                    "detail": "; ".join(risk_result.reasons_reject)[:60]})
                     decision["persian_reason"] = f"ستاپ {d} آماده شد اما مدیریت ریسک رد کرد: " + "; ".join(risk_result.reasons_reject)
-
-                self.repo.save_decision(
-                    request_id=f"decision_{sym}_{time.time_ns()}",
-                    symbol=sym, decision=d, approved=risk_result.approved,
-                    reject_reasons=risk_result.reasons_reject, payload=decision,
-                    versions=self.settings.get("versions", {}))
-                if risk_result.approved:
-                    if ctime:
-                        self._acted_candles[sym] = ctime
-                    self.state = AgentState.EXECUTING
-                    # Deterministic sizing: risk engine's calculated lots ALWAYS
-                    # override whatever the AI requested (constitution #11).
-                    decision.setdefault("position_size", {})[
-                        "requested_lots"] = risk_result.calculated_lots
-                    decision["risk_percent"] = risk_result.risk_percent
-                    res = self.execution.place_order(decision)
-                    log.info(f"execution result: {res}")
-                    self.repo.save_thesis(
-                        sym, d, decision.get("market_regime", ""),
-                        decision.get("thesis", ""),
-                        decision.get("invalidation", ""), decision)
-                    if res.get("status") in ("EXECUTED_SIMULATED",):
-                        self.state = AgentState.POSITION_OPEN
-                else:
+                    self.repo.save_decision(
+                        request_id=f"decision_{sym}_{time.time_ns()}",
+                        symbol=sym, decision=d, approved=False,
+                        reject_reasons=risk_result.reasons_reject, payload=decision,
+                        versions=self.settings.get("versions", {}))
                     log.info(f"risk REJECTED: {risk_result.reasons_reject}")
                     self.state = AgentState.WAITING
                     self.repo.save_thesis(sym, "WAIT", decision.get("market_regime", ""),
                                           f"REJECTED: {risk_result.reasons_reject}",
                                           decision.get("invalidation", ""), decision)
+                    return
+
+                stages.append({"key": "risk", "label": "ریسک و اسپرد", "status": "pass",
+                               "detail": f"{risk_result.calculated_lots} lot ({risk_result.risk_percent}%)"})
+
+                # --- Optional Decision AI Gate runs AFTER deterministic Risk check to avoid wasted calls ---
+                if getattr(self, "decision_ai", None) and self.decision_ai.enabled:
+                    ai_eval = self.decision_ai.evaluate_setup(decision, decision.get("market_context", {}))
+                    self.repo.log_ai_request(
+                        f"decision_{sym}", self.decision_ai.model, 0, 0, 0.0, sym,
+                        "error" if ai_eval.get("source") in ("error_fallback", "error_blocked", "fallback_quant") else "ok")
+                    if not ai_eval.get("approve", True):
+                        if ctime:
+                            self._acted_candles[sym] = ctime
+                        log.info(f"{sym} | Decision AI rejected: {ai_eval.get('reason')}")
+                        reason_str = ai_eval.get("reason", "تایید نشد")
+                        decision["decision"] = "WAIT"
+                        decision["thesis"] = f"[Decision AI: {reason_str}] " + decision.get("thesis", "")
+                        decision["persian_reason"] = f"ستاپ {decision.get('setup', '')} توسط Decision AI رد شد: {reason_str}"
+                        stages.append({"key": "ai", "label": "Decision AI", "status": "fail", "detail": str(reason_str)[:40]})
+                        self.repo.save_decision(
+                            request_id=f"decision_{sym}_{time.time_ns()}",
+                            symbol=sym, decision="WAIT", approved=None, reject_reasons=[],
+                            payload=decision, versions=self.settings.get("versions", {}))
+                        self.repo.save_thesis(
+                            sym, "WAIT", decision.get("market_regime", ""),
+                            decision.get("thesis", ""), decision.get("invalidation", ""), decision)
+                        self.state = AgentState.WAITING
+                        return
+                    log.info(f"{sym} | Decision AI approved: {ai_eval.get('reason')}")
+                    decision["thesis"] += f" | Decision AI: {ai_eval.get('reason')}"
+                    decision["gemini_prob"] = ai_eval.get("confidence")
+                    stages.append({"key": "ai", "label": "Decision AI", "status": "pass", "detail": f"تایید ({ai_eval.get('confidence')}%)"})
+
+                self.repo.save_decision(
+                    request_id=f"decision_{sym}_{time.time_ns()}",
+                    symbol=sym, decision=d, approved=True,
+                    reject_reasons=[], payload=decision,
+                    versions=self.settings.get("versions", {}))
+
+                if ctime:
+                    self._acted_candles[sym] = ctime
+                self.state = AgentState.EXECUTING
+                decision.setdefault("position_size", {})["requested_lots"] = risk_result.calculated_lots
+                decision["risk_percent"] = risk_result.risk_percent
+                res = self.execution.place_order(decision)
+                log.info(f"execution result: {res}")
+                self.repo.save_thesis(
+                    sym, d, decision.get("market_regime", ""),
+                    decision.get("thesis", ""),
+                    decision.get("invalidation", ""), decision)
+                if res.get("status") in ("EXECUTED_SIMULATED",):
+                    self.state = AgentState.POSITION_OPEN
 
             elif d in ("MODIFY", "PARTIAL_CLOSE", "CLOSE"):
                 if open_positions:

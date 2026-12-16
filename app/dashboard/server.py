@@ -192,29 +192,46 @@ def api_overview():
                         "currency": acc.currency,
                         "source": "mt5_demo"
                     }
-                # Sync MT5 open positions count & reconcile manually closed trades
+                # Sync MT5 open positions count; only reconcile DB closes when agent loop is inactive
+                # to avoid racing check_sl_tp() and bypassing post-mortem / loss cooldown.
+                agent_active = False
+                try:
+                    hb = repo.conn.execute(
+                        "SELECT ts FROM system_events WHERE event='agent_heartbeat' ORDER BY id DESC LIMIT 1"
+                    ).fetchone()
+                    if hb and hb["ts"]:
+                        hb_dt = datetime.fromisoformat(str(hb["ts"]).replace("Z", "+00:00"))
+                        if (datetime.now(timezone.utc) - hb_dt).total_seconds() < 120:
+                            agent_active = True
+                except Exception:
+                    pass
+
                 mt5_p = mt5.positions_get()
                 if mt5_p is not None:
                     open_pos = mt5_p
                     live_tickets = {str(p.ticket) for p in mt5_p}
-                    for db_tr in repo.open_trades():
-                        tid = str(db_tr["trade_id"])
-                        if tid.isdigit() and tid not in live_tickets:
-                            deals_fn = getattr(mt5, "history_deals_get", None)
-                            p_deals = deals_fn(position=int(tid)) if callable(deals_fn) else None
-                            close_deals = [d for d in (p_deals or []) if d.entry in (1, 2)]
-                            if close_deals:
-                                exit_p = close_deals[-1].price
-                                pnl_val = round(sum(d.profit + d.swap + d.commission for d in close_deals), 2)
-                                from app.risk.engine import contract_size
-                                s_info = mt5.symbol_info(db_tr["symbol"])
-                                c_size = (getattr(s_info, "trade_contract_size", 0) or 0) if s_info else 0
-                                if c_size <= 0:
-                                    c_size = contract_size(db_tr["symbol"])
-                                risk_amt = abs(float(db_tr["entry"]) - float(db_tr["stop_loss"])) * float(db_tr["position_size"]) * c_size or 1.0
-                                r_m = round(pnl_val / risk_amt, 2) if risk_amt > 0 else 0.0
-                                repo.close_position(tid)
-                                repo.close_trade(tid, exit_p, pnl_val, r_m, "mt5_manual_or_sl_tp_close")
+                    if not agent_active:
+                        from app.risk.engine import get_usd_per_price_unit
+                        for db_tr in repo.open_trades():
+                            tid = str(db_tr["trade_id"])
+                            if tid.isdigit() and tid not in live_tickets:
+                                deals_fn = getattr(mt5, "history_deals_get", None)
+                                p_deals = deals_fn(position=int(tid)) if callable(deals_fn) else None
+                                close_deals = [d for d in (p_deals or []) if d.entry in (1, 2)]
+                                if close_deals:
+                                    exit_p = close_deals[-1].price
+                                    pnl_val = round(sum(d.profit + d.swap + d.commission for d in close_deals), 2)
+                                    s_info = mt5.symbol_info(db_tr["symbol"])
+                                    tv = float(getattr(s_info, "trade_tick_value", 0) or 0) if s_info else 0
+                                    ts_sz = float(getattr(s_info, "trade_tick_size", 0) or 0) if s_info else 0
+                                    if tv > 0 and ts_sz > 0:
+                                        unit_usd = tv / ts_sz
+                                    else:
+                                        unit_usd = get_usd_per_price_unit(db_tr["symbol"], entry=float(db_tr["entry"]))
+                                    risk_amt = abs(float(db_tr["entry"]) - float(db_tr["stop_loss"])) * float(db_tr["position_size"]) * unit_usd or 1.0
+                                    r_m = round(pnl_val / risk_amt, 2) if risk_amt > 0 else 0.0
+                                    repo.close_position(tid)
+                                    repo.close_trade(tid, exit_p, pnl_val, r_m, "mt5_manual_or_sl_tp_close")
                 # Sync MT5 today & total closed deals
                 now_dt = datetime.now(timezone.utc)
                 start_dt = datetime(now_dt.year, now_dt.month, now_dt.day, tzinfo=timezone.utc)

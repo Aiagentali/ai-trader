@@ -9,7 +9,7 @@ import os
 import uuid
 import logging
 from datetime import datetime, timezone
-from app.risk.engine import contract_size, get_contract_size
+from app.risk.engine import contract_size, get_contract_size, get_usd_per_price_unit
 
 log = logging.getLogger("ai-trader.execution.mt5demo")
 
@@ -150,6 +150,27 @@ class MT5DemoExecutor:
                 return {"request_id": request_id, "status": "REJECTED",
                         "reason": "tp_wrong_side"}
 
+        # Enforce broker stops level & volume constraints
+        stops_lvl = getattr(info, "trade_stops_level", 0) or 0
+        if stops_lvl > 0 and point:
+            min_stop = stops_lvl * point
+            if (sl_level and abs(price - sl_level) < min_stop - 1e-12) or (
+                tp_level and abs(tp_level - price) < min_stop - 1e-12
+            ):
+                log.error(f"REFUSE: SL/TP inside trade_stops_level ({stops_lvl} pts) {request_id}")
+                return {"request_id": request_id, "status": "REJECTED",
+                        "reason": "stops_level_violation"}
+
+        import math
+        vmin = float(getattr(info, "volume_min", 0.01) or 0.01)
+        vmax = float(getattr(info, "volume_max", 100.0) or 100.0)
+        vstep = float(getattr(info, "volume_step", 0.01) or 0.01)
+        lots = round(math.floor((float(lots) + 1e-12) / vstep) * vstep, 8)
+        if lots < vmin or lots > vmax:
+            log.error(f"REFUSE: volume {lots} outside broker [{vmin}, {vmax}] {request_id}")
+            return {"request_id": request_id, "status": "REJECTED",
+                    "reason": "volume_out_of_bounds"}
+
         # Determine filling mode dynamically based on symbol / broker support
         fm = getattr(info, "filling_mode", 0)
         ioc = getattr(mt5, "ORDER_FILLING_IOC", 1)
@@ -206,10 +227,14 @@ class MT5DemoExecutor:
 
         ticket = result.order
 
+        fill_price = float(result.price or price)
+        stored_sl = sl_level or sl
+        stored_tp = tp_level or (tps[0] if tps else None)
+
         # Store position
         pos = {"ticket": str(ticket), "symbol": symbol, "direction": direction,
-               "volume": lots, "entry_price": result.price,
-               "stop_loss": sl, "take_profit": tps[0] if tps else None}
+               "volume": lots, "entry_price": fill_price,
+               "stop_loss": stored_sl, "take_profit": stored_tp}
         self.repo.save_position(pos)
 
         # Store trade
@@ -217,7 +242,7 @@ class MT5DemoExecutor:
         trade = {
             "trade_id": str(ticket), "opened_ts": datetime.now(timezone.utc).isoformat(),
             "symbol": symbol, "direction": direction,
-            "entry": result.price, "stop_loss": sl,
+            "entry": fill_price, "stop_loss": stored_sl,
             "take_profit": str(tps), "position_size": lots,
             "risk_percent": decision.get("risk_percent", 0.5),
             "rr": decision.get("risk_reward", 0),
@@ -283,17 +308,16 @@ class MT5DemoExecutor:
         # Calculate PnL
         entry = position["entry_price"]
         sl = position.get("stop_loss")
-        sym_contract = contract_size(position["symbol"])
+        unit_usd = get_usd_per_price_unit(position["symbol"], self.feed, entry)
         deals_fn = getattr(mt5, "history_deals_get", None)
         deals = deals_fn(position=int(ticket)) if callable(deals_fn) else None
-        if deals:
-            realized_pnl = sum(d.profit + d.swap + d.commission for d in deals if d.entry in (1, 2))
-            pnl = realized_pnl if realized_pnl != 0 else (
-                ((price - entry) if position["direction"] == "BUY" else (entry - price)) * position["volume"] * sym_contract
-            )
+        exit_deals = [d for d in (deals or []) if getattr(d, "entry", None) in (1, 2)]
+        if exit_deals:
+            pnl = sum(d.profit + d.swap + d.commission for d in exit_deals)
+            price = getattr(exit_deals[-1], "price", None) or price
         else:
-            pnl = ((price - entry) if position["direction"] == "BUY" else (entry - price)) * position["volume"] * sym_contract
-        risk = abs(entry - sl) * position["volume"] * sym_contract if sl else 1
+            pnl = ((price - entry) if position["direction"] == "BUY" else (entry - price)) * position["volume"] * unit_usd
+        risk = abs(entry - sl) * position["volume"] * unit_usd if sl else 1
         r_mult = round(pnl / risk, 2) if risk > 0 else 0.0
 
         self.repo.close_position(str(ticket))
@@ -355,6 +379,8 @@ class MT5DemoExecutor:
         mt5 = self._mt5
         open_pos = self.repo.open_positions()
         for pos in open_pos:
+            if not str(pos["ticket"]).isdigit():
+                continue
             # Check if position still exists on MT5
             ticket = int(pos["ticket"])
             mt5_pos = mt5.positions_get(ticket=ticket)
@@ -365,7 +391,7 @@ class MT5DemoExecutor:
                 # Position closed by SL/TP on MT5 side
                 entry = pos["entry_price"]
                 sl = pos.get("stop_loss")
-                sym_contract = get_contract_size(pos["symbol"], self.feed)
+                unit_usd = get_usd_per_price_unit(pos["symbol"], self.feed, entry)
                 deals_fn = getattr(mt5, "history_deals_get", None)
                 deals = deals_fn(position=ticket) if callable(deals_fn) else None
                 exit_deals = [d for d in (deals or []) if getattr(d, "entry", None) in (1, 2)]
@@ -378,8 +404,8 @@ class MT5DemoExecutor:
                         log.warning(f"no deals and no tick for closed ticket={ticket}; deferring")
                         continue
                     exit_price = tick.bid if pos["direction"] == "BUY" else tick.ask
-                    pnl = ((exit_price - entry) if pos["direction"] == "BUY" else (entry - exit_price)) * pos["volume"] * sym_contract
-                risk = abs(entry - sl) * pos["volume"] * sym_contract if sl else 1
+                    pnl = ((exit_price - entry) if pos["direction"] == "BUY" else (entry - exit_price)) * pos["volume"] * unit_usd
+                risk = abs(entry - sl) * pos["volume"] * unit_usd if sl else 1
                 r_mult = round(pnl / risk, 2) if risk > 0 else 0.0
 
                 self.repo.close_position(pos["ticket"])

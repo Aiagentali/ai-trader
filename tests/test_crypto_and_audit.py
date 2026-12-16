@@ -525,6 +525,94 @@ def test_usdjpy_and_order_calc_profit_sizing_and_budget_rejection(tmp_path):
     repo.close()
 
 
+def test_agent_runs_risk_before_decision_ai_and_preserves_loss_cooldown(tmp_path):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.database.repository import Repository
+    from app.market.mt5 import MockFeed
+    from app.risk.engine import RiskEngine
+    from app.execution.engine import ExecutionEngine
+    from app.agent.loop import Agent
+
+    repo = Repository(str(tmp_path / "gate.db"))
+    feed = MockFeed(seed=4)
+    # Tight max_drawdown forces RiskEngine rejection
+    risk = RiskEngine({"risk": {"max_risk_per_trade": 0.005, "max_daily_loss": 0.02,
+                                "max_drawdown": 0.05, "drawdown_baseline_equity": 100000.0,
+                                "max_open_positions": 5, "max_correlated_exposure": 3,
+                                "max_spread_multiplier": 5.0, "min_rr": 1.5}}, repo, feed)
+    exe = ExecutionEngine(repo, feed, execution_mode="simulation")
+    agent = Agent(feed, repo, None, None, risk, exe, ["EURUSD"],
+                  {"trading": {"engine": "quant"}, "decision_ai": {"enabled": True}})
+
+    calls = {"n": 0}
+    agent.decision_ai = SimpleNamespace(
+        enabled=True, model="gemini-decision-2",
+        evaluate_setup=lambda *a, **kw: calls.__setitem__("n", calls["n"] + 1) or {"approve": True, "confidence": 80, "source": "gemini-decision-2"},
+    )
+    agent.quant = SimpleNamespace(analyze_symbol=lambda s, f: {
+        "symbol": s, "decision": "BUY", "confidence": 80, "candle_time": "2026-12-16T10:00:00Z",
+        "entry": {"price": 1.1000}, "stop_loss": 1.0980, "take_profit": [1.1040],
+        "thesis": "test", "invalidation": "1.098", "market_regime": "TREND",
+    })
+    agent._tick()
+    assert calls["n"] == 0  # Risk rejected BEFORE calling DecisionAI!
+    assert agent._acted_candles.get("EURUSD") == "2026-12-16T10:00:00Z"
+
+    # Simulate an external close recorded directly in DB (e.g. while agent paused) -> cooldown still triggers!
+    repo.save_trade({
+        "trade_id": "EXT-1", "opened_ts": datetime.now(timezone.utc).isoformat(),
+        "symbol": "GBPUSD", "direction": "BUY", "entry": 1.30, "stop_loss": 1.298,
+        "take_profit": "[1.304]", "position_size": 0.01, "status": "open",
+    })
+    repo.close_trade("EXT-1", 1.298, -2.0, -1.0, "mt5_manual_or_sl_tp_close")
+    agent._tick()
+    assert "GBPUSD" in agent._loss_cooldown
+    repo.close()
+
+
+def test_mt5_demo_stops_level_and_breakeven_close(tmp_path):
+    from types import SimpleNamespace
+    from app.database.repository import Repository
+    from app.execution.mt5_demo import MT5DemoExecutor
+
+    repo = Repository(str(tmp_path / "mt5d.db"))
+    exe = MT5DemoExecutor(repo, None, live_trading_enabled=False)
+    exe._connected = True
+    exe._mt5 = SimpleNamespace(
+        ORDER_TYPE_BUY=0, ORDER_TYPE_SELL=1, ORDER_FILLING_IOC=1,
+        ORDER_TIME_GTC=0, TRADE_ACTION_DEAL=1, TRADE_RETCODE_DONE=10009,
+        symbol_info_tick=lambda s: SimpleNamespace(bid=1.1000, ask=1.1002),
+        symbol_info=lambda s: SimpleNamespace(point=0.00001, digits=5, filling_mode=2,
+                                             trade_stops_level=20, volume_min=0.01,
+                                             volume_max=10.0, volume_step=0.01,
+                                             trade_contract_size=100000.0,
+                                             trade_tick_value=1.0, trade_tick_size=0.00001),
+        positions_get=lambda ticket=None: [],
+        history_deals_get=lambda position=None: [SimpleNamespace(entry=1, profit=0.0, swap=0.0, commission=0.0, price=1.1000)],
+    )
+    # 5-pip SL violates 20-pt (2-pip) -> let's test 1-pip SL (0.00010 < 0.00020)
+    bad_sl = exe.place_order({
+        "symbol": "EURUSD", "decision": "BUY", "stop_loss": 1.10012, "take_profit": [1.1020],
+        "position_size": {"requested_lots": 0.01},
+    })
+    assert bad_sl["status"] == "REJECTED" and bad_sl["reason"] == "stops_level_violation"
+
+    # Non-digit ticket in positions should not crash check_sl_tp, and breakeven close keeps 0.0 PnL
+    repo.save_position({"ticket": "SIM-123", "symbol": "EURUSD", "direction": "BUY",
+                        "volume": 0.01, "entry_price": 1.10, "stop_loss": 1.098, "take_profit": 1.104})
+    repo.save_position({"ticket": "999", "symbol": "EURUSD", "direction": "BUY",
+                        "volume": 0.01, "entry_price": 1.1002, "stop_loss": 1.098, "take_profit": 1.104})
+    repo.save_trade({"trade_id": "999", "opened_ts": "2026-12-16T00:00:00Z", "symbol": "EURUSD",
+                     "direction": "BUY", "entry": 1.1002, "stop_loss": 1.098, "take_profit": "[1.104]",
+                     "position_size": 0.01, "status": "open"})
+    closed = exe.check_sl_tp()
+    assert "999" in closed
+    assert repo.get_trade("999")["profit_loss"] == 0.0
+    repo.close()
+
+
+
 
 
 
