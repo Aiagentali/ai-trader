@@ -645,6 +645,80 @@ def test_backtester_sell_exits_on_ask_and_no_future_leakage():
     assert isinstance(res["trades"], list)
 
 
+def test_shadow_bot_fills_offline_gap_at_sl_and_enforces_correlation_and_min_vol(tmp_path):
+    from datetime import datetime, timezone
+    from app.database.repository import Repository
+    from app.agent.shadow import ShadowBot
+
+    repo = Repository(str(tmp_path / "sh_hard.db"))
+
+    class _GapFeed:
+        def get_tick(self, sym):
+            if sym == "GBPUSD":
+                return {"bid": 1.2990, "ask": 1.2992}  # 50 pips past SL after restart
+            if sym == "EURUSD":
+                return {"bid": 1.1050, "ask": 1.1052}
+            if sym == "AUDUSD":
+                return {"bid": 0.6550, "ask": 0.6552}
+            return {"bid": 50000.0, "ask": 50002.0}
+        def get_candles(self, sym, tf, count):
+            if sym == "GBPUSD":
+                return [{"time": datetime.now(timezone.utc).isoformat(), "open": 1.3045, "high": 1.3046, "low": 1.2989, "close": 1.2990, "tick_volume": 500}] * count
+            # Strong uptrend on US30CASH
+            bars = []
+            for i in range(60):
+                c = 49900.0 + i * 2.0
+                bars.append({"time": f"2026-02-01T10:{i%60:02d}:00Z", "open": c - 1.0, "high": c + 2.0, "low": c - 2.0, "close": c, "tick_volume": 500})
+            return bars[-count:]
+        def get_spread(self, sym):
+            return 2.0
+        def get_symbol_info(self, sym):
+            if sym == "US30CASH":
+                return {"trade_contract_size": 1.0, "trade_tick_value": 0.01, "trade_tick_size": 0.01,
+                        "volume_min": 0.1, "volume_step": 0.1, "trade_stops_level": 100, "point": 0.01}
+            return {"trade_contract_size": 100000.0, "trade_tick_value": 1.0, "trade_tick_size": 0.00001,
+                    "volume_min": 0.01, "volume_step": 0.01, "trade_stops_level": 10, "point": 0.00001}
+
+    sh = ShadowBot(
+        _GapFeed(), repo,
+        {"max_risk_per_trade": 0.005, "allow_micro_lot_small_account": True,
+         "max_small_account_risk_pct": 0.08, "max_open_positions": 5,
+         "max_correlated_exposure": 2, "min_trading_balance": 12.0,
+         "max_daily_loss": 0.50, "max_small_account_daily_loss": 0.50,
+         "max_consecutive_losses": 5},
+        {"trading": {"timeframe_mode": "standard_m15"}, "shadow_bot": {"enabled": True, "initial_balance": 28.0}},
+    )
+    # 1. Offline gap on GBPUSD BUY SL=1.30397 should fill at SL (-$1.07 / -1.0R), NOT -5.65R (-$6.05)
+    repo.save_shadow_position({
+        "ticket": "SHD-GAP", "symbol": "GBPUSD", "direction": "BUY",
+        "volume": 0.01, "entry_price": 1.30504, "stop_loss": 1.30397, "take_profit": 1.30664,
+    })
+    repo.save_shadow_trade({
+        "trade_id": "SHD-GAP", "symbol": "GBPUSD", "direction": "BUY",
+        "entry": 1.30504, "stop_loss": 1.30397, "take_profit": 1.30664, "position_size": 0.01,
+    })
+    sh._check_sl_tp()
+    st = repo.shadow_stats(28.0)
+    assert st["recent_trades"][0]["profit_loss"] == -1.07
+    assert st["recent_trades"][0]["r_multiple"] == -1.0
+
+    # 2. Correlation guard blocks 3rd USD-correlated position
+    repo.save_shadow_position({"ticket": "S1", "symbol": "EURUSD", "direction": "BUY", "volume": 0.01, "entry_price": 1.1, "stop_loss": 1.09, "take_profit": 1.12})
+    repo.save_shadow_position({"ticket": "S2", "symbol": "AUDUSD", "direction": "BUY", "volume": 0.01, "entry_price": 0.65, "stop_loss": 0.64, "take_profit": 0.67})
+    sh.tick(["US30CASH"])
+    assert len(repo.open_shadow_positions()) == 2
+    assert repo.open_positions() == []
+
+    # 3. Even with 0 open positions, US30CASH (volume_min=0.1) is rejected if min-lot SL exceeds 8% budget
+    repo.close_shadow_position("S1")
+    repo.close_shadow_position("S2")
+    sh.tick(["US30CASH"])
+    for p in repo.open_shadow_positions():
+        assert p["volume"] >= 0.1  # never opens illegal 0.01 lot on US30CASH
+    repo.close()
+
+
+
 
 
 

@@ -59,7 +59,10 @@ class Agent:
         from app.strategy.decision_ai import DecisionAI
         self.decision_ai = DecisionAI(settings=self.settings, client=self.ai)
         from app.agent.shadow import ShadowBot
-        self.shadow_bot = ShadowBot(self.feed, self.repo, getattr(self.risk, "cfg", {}), self.settings)
+        self.shadow_bot = ShadowBot(
+            self.feed, self.repo, getattr(self.risk, "cfg", {}), self.settings,
+            calendar=getattr(self.risk, "calendar", None),
+        )
 
     def run_forever(self, initial_interval_sec: int = 10):
         """Main persistent loop. Runs until process killed."""
@@ -173,7 +176,7 @@ class Agent:
                     self.decision_ai.model = dai_cfg.get("model", self.decision_ai.model)
                     self.decision_ai.min_confidence = dai_cfg.get("min_confidence", self.decision_ai.min_confidence)
                 if hasattr(self, "shadow_bot"):
-                    self.shadow_bot.reload(live_cfg, live_risk)
+                    self.shadow_bot.reload(live_cfg, live_risk, calendar=getattr(self.risk, "calendar", None))
             except Exception:
                 pass
         self._crypto_enabled = bool(crypto_enabled)
