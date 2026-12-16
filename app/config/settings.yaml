@@ -15,13 +15,18 @@ decision_ai:
   enabled: true
   fallback_on_error: false
   min_confidence: 65
-  model: gemini-decision-1
+  model: gemini-decision-2
 execution:
   mode: mt5
 news:
   calendar_url: https://nfs.faireconomy.media/ff_calendar_thisweek.json
   enabled: true
   fail_closed: true
+shadow_bot:
+  enabled: true
+  initial_balance: 30.0
+  use_ai_lessons: true
+  use_learned_profiles: true
 symbols:
 - EURUSD
 - XAUUSD
@@ -31,12 +36,13 @@ symbols:
 - USDJPY
 - USDCHF
 trading:
+  adx_min: 18
   check_order_book: true
   crypto_trading_enabled: false
-  use_learned_profiles: false
   engine: quant
   execution_type: market
   live_trading_enabled: false
+  min_rr: 1.6
   mode: demo
   session_filter:
     allowed_sessions:
@@ -45,6 +51,7 @@ trading:
     block_rollover: true
     enabled: false
   timeframe_mode: standard_m15
+  use_learned_profiles: false
   use_market_watch: true
   volume_filter:
     enabled: true
@@ -54,8 +61,3 @@ versions:
   knowledge_version: 1
   prompt_version: 1
   risk_version: 1
-shadow_bot:
-  enabled: true
-  initial_balance: 30.0
-  use_learned_profiles: true
-  use_ai_lessons: true

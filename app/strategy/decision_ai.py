@@ -80,7 +80,7 @@ class DecisionAI:
                 )
 
                 payload = {
-                    "model": "gemini-decision-1",
+                    "model": self.model,
                     "input": summary,
                     "questions": {
                         "approve_trade": {
@@ -124,15 +124,15 @@ class DecisionAI:
                     return {
                         "approve": True,
                         "confidence": confidence,
-                        "reason": f"gemini-decision-1 approved (prob={prob*100:.1f}%, quality={quality_score}/2.0)",
-                        "source": "gemini-decision-1"
+                        "reason": f"{self.model} approved (prob={prob*100:.1f}%, quality={quality_score}/2.0)",
+                        "source": self.model
                     }
                 else:
                     return {
                         "approve": False,
                         "confidence": confidence,
-                        "reason": f"gemini-decision-1 rejected (prob {prob*100:.1f}% < threshold {self.min_confidence}%)",
-                        "source": "gemini-decision-1"
+                        "reason": f"{self.model} rejected (prob {prob*100:.1f}% < threshold {self.min_confidence}%)",
+                        "source": self.model
                     }
 
             # 2. Fallback to Generative Chat Completion (if another model configured)

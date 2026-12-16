@@ -465,7 +465,7 @@ def register_control(app, get_repo):
                 r = _req.Request(
                     f"{b_url}/decisions",
                     data=_json.dumps({
-                        "model": "gemini-decision-1",
+                        "model": "gemini-decision-2",
                         "input": "EURUSD BUY connectivity check: H1 bullish, ADX 25, RR 1.8.",
                         "questions": {"approve_trade": {"type": "noul", "instructions": "Approve test setup?"}}
                     }).encode("utf-8"),

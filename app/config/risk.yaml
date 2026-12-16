@@ -1,17 +1,15 @@
 risk:
-  max_risk_per_trade: 0.005     # 0.5% of balance
-  max_daily_loss: 0.02          # 2% of day-start equity
+  allow_micro_lot_small_account: true
+  drawdown_baseline_equity: 50
+  max_consecutive_losses: 3
+  max_correlated_exposure: 3
+  max_daily_loss: 0.02
+  max_drawdown: 0.1
   max_open_positions: 5
-  max_correlated_exposure: 2    # max positions sharing a currency leg
-  min_rr: 1.5
-  max_spread_multiplier: 3.0    # reject if spread > 3x normal
-  max_drawdown: 0.10
-  drawdown_baseline_equity: 28.06       # baseline anchored to current balance ($28.06)
-  max_consecutive_losses: 3             # Halt for today after 3 consecutive losses
-  # Small-account (<$200) micro-lot regime: 0.01 lot can risk up to 8% per trade & 12% daily
-  allow_micro_lot_small_account: true   # enables 0.01 micro-lot for balances < $200
-  max_small_account_risk_pct: 0.08      # max 8% dollar loss cap per micro trade
-  max_small_account_daily_loss: 0.12    # allows 2 micro-lot losses (~$3.60 on $30) before daily halt
-  max_total_open_risk_pct: 0.16         # aggregate open risk cap across all open positions
-  min_trading_balance: 12.0             # hard survival floor: stop trading if balance drops below $12
-
+  max_risk_per_trade: 0.005
+  max_small_account_daily_loss: 0.12
+  max_small_account_risk_pct: 0.08
+  max_spread_multiplier: 3.0
+  max_total_open_risk_pct: 0.16
+  min_rr: 1.6
+  min_trading_balance: 12
