@@ -113,7 +113,7 @@ class MockFeed(MarketDataFeed):
         dec = decimals_for(symbol)
         spread = self.NORMAL_SPREAD.get(symbol, last.close * 0.00002)
         return {"symbol": symbol, "bid": last.close, "ask": round(last.close + spread, dec),
-                "time": last.time.isoformat()}
+                "time": last.time.isoformat(), "_live_clock": True}
 
     def get_spread(self, symbol: str) -> float:
         tick = self.get_tick(symbol)
@@ -154,16 +154,17 @@ class MT5Feed(MarketDataFeed):
         rates = self.mt5.copy_rates_from_pos(symbol, tf, 0, count)
         if rates is None or len(rates) == 0:
             return None
-        return [{"time": datetime.fromtimestamp(r["time"], tz=timezone.utc).isoformat(),
-                 "open": r["open"], "high": r["high"], "low": r["low"],
-                 "close": r["close"], "tick_volume": r["tick_volume"]} for r in rates]
+        return [{"time": datetime.fromtimestamp(int(r["time"]), tz=timezone.utc).isoformat(),
+                 "open": float(r["open"]), "high": float(r["high"]), "low": float(r["low"]),
+                 "close": float(r["close"]), "tick_volume": int(r["tick_volume"])} for r in rates]
 
     def get_tick(self, symbol: str) -> dict:
         t = self.mt5.symbol_info_tick(symbol)
         if t is None:
             return None
-        return {"symbol": symbol, "bid": t.bid, "ask": t.ask,
-                "time": datetime.fromtimestamp(t.time, tz=timezone.utc).isoformat()}
+        return {"symbol": symbol, "bid": float(t.bid), "ask": float(t.ask),
+                "time": datetime.fromtimestamp(int(t.time), tz=timezone.utc).isoformat(),
+                "_live_clock": True}
 
     def get_spread(self, symbol: str) -> float:
         info = self.mt5.symbol_info(symbol)

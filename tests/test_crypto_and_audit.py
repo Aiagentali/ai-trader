@@ -433,4 +433,39 @@ def test_dashboard_shadow_api_and_config_full(tmp_path):
     assert "risk" in r2.get_json()
 
 
+def test_quant_engine_drops_forming_bar_with_shifted_broker_server_clock():
+    from datetime import datetime, timezone, timedelta
+    from app.strategy.quant_engine import QuantEngine
+
+    # Simulate broker server running UTC+2 (+7200s ahead of wall-clock UTC)
+    broker_now = datetime.now(timezone.utc) + timedelta(hours=2)
+    h1 = [
+        {"time": (broker_now - timedelta(hours=60 - i)).isoformat(),
+         "open": 1.08 + i * 0.0004, "high": 1.081 + i * 0.0004,
+         "low": 1.079 + i * 0.0004, "close": 1.0805 + i * 0.0004, "tick_volume": 500}
+        for i in range(60)
+    ]
+    m15 = [
+        {"time": (broker_now - timedelta(minutes=15 * (50 - i))).isoformat(),
+         "open": 1.10 + i * 0.0002, "high": 1.101 + i * 0.0002,
+         "low": 1.099 + i * 0.0002, "close": 1.1005 + i * 0.0002, "tick_volume": 500}
+        for i in range(49)
+    ]
+    forming_bar_open = broker_now - timedelta(minutes=10)
+    forming_ts = forming_bar_open.isoformat()
+    m15.append({"time": forming_ts, "open": 1.11, "high": 1.112, "low": 1.109, "close": 1.111, "tick_volume": 500})
+
+    class _BrokerClockFeed:
+        def get_candles(self, sym, tf, count):
+            return (h1 if tf == "H1" else m15)[-count:]
+        def get_tick(self, sym):
+            return {"bid": 1.111, "ask": 1.1112, "time": broker_now.isoformat(), "_live_clock": True}
+        def get_spread(self, sym):
+            return 0.0002
+
+    dec = QuantEngine().analyze_symbol("EURUSD", _BrokerClockFeed())
+    assert dec["candle_time"] != forming_ts
+
+
+
 

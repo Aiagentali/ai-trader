@@ -97,8 +97,18 @@ class QuantEngine:
             candles_trend = feed.get_candles(symbol, trend_tf, 100) or []
             candles_entry = feed.get_candles(symbol, entry_tf, 80) or []
 
-        # Drop the currently forming live bar if its open timestamp is within the active timeframe window
+        # Drop the currently forming live bar relative to the feed's live clock (works regardless of broker server UTC offset)
         _tf_secs = {"M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D1": 86400}
+        ref_now = datetime.now(timezone.utc)
+        if isinstance(tick, dict) and tick.get("_live_clock") and tick.get("time"):
+            try:
+                t_ref = datetime.fromisoformat(str(tick["time"]).replace("Z", "+00:00"))
+                if t_ref.tzinfo is None:
+                    t_ref = t_ref.replace(tzinfo=timezone.utc)
+                ref_now = t_ref
+            except Exception:
+                pass
+
         def _is_forming(candle, tf_name):
             ts = candle.get("time") if isinstance(candle, dict) else None
             if not ts:
@@ -110,7 +120,7 @@ class QuantEngine:
                     dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
                     if dt.tzinfo is None:
                         dt = dt.replace(tzinfo=timezone.utc)
-                age = (datetime.now(timezone.utc) - dt).total_seconds()
+                age = (ref_now - dt).total_seconds()
                 return 0 <= age < _tf_secs.get(tf_name, 900)
             except Exception:
                 return False
