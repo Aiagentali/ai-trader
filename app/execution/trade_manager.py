@@ -97,8 +97,8 @@ class TradeManager:
                 return {"status": "ERROR", "reason": f"partial_close_failed: {err}"}
 
         # Simulation: just log
-        from app.risk.engine import get_contract_size
-        c_size = get_contract_size(symbol, self.feed)
+        from app.risk.engine import get_usd_per_price_unit
+        c_size = get_usd_per_price_unit(symbol, self.feed, position["entry_price"])
         exit_price = tick["bid"] if position["direction"] == "BUY" else tick["ask"]
         entry = position["entry_price"]
         if position["direction"] == "BUY":

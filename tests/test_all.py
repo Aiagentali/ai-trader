@@ -570,8 +570,10 @@ class TestRiskEngine:
     def test_position_size_jpy(self):
         from app.risk.engine import calc_position_size
         lots = calc_position_size(10000, 0.005, 151.50, 151.00, "USDJPY")
-        # risk = 50, SL dist = 0.5, per_lot = 50000 => 50/50000 = 0.001 => floor to 0.00
-        assert lots == 0.00  # very tight SL on JPY pair with small account
+        # risk = $50, SL dist = 0.50 JPY, per_lot USD = 0.50 * (100000 / 151.50) ~= $330.03 => 0.15 lots
+        assert lots == 0.15
+        # On a $200 account (risk=$1), 50-pip JPY SL costs ~$3.30 at 0.01 lot -> floors to 0.00
+        assert calc_position_size(200, 0.005, 151.50, 151.00, "USDJPY") == 0.00
 
     def test_rr_calculation(self):
         from app.risk.engine import calc_rr

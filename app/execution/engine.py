@@ -2,7 +2,7 @@
 import uuid
 import logging
 from datetime import datetime, timezone
-from app.risk.engine import contract_size, get_contract_size
+from app.risk.engine import contract_size, get_contract_size, get_usd_per_price_unit
 
 log = logging.getLogger("ai-trader.execution")
 
@@ -107,7 +107,7 @@ class ExecutionEngine:
         exit_price = tick["bid"] if pos["direction"] == "BUY" else tick["ask"]
         sl = pos["stop_loss"]
         entry = pos["entry_price"]
-        c_size = get_contract_size(pos["symbol"], self.feed)
+        c_size = get_usd_per_price_unit(pos["symbol"], self.feed, entry)
         if pos["direction"] == "BUY":
             pnl = (exit_price - entry) * pos["volume"] * c_size
         else:

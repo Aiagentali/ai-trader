@@ -467,5 +467,64 @@ def test_quant_engine_drops_forming_bar_with_shifted_broker_server_clock():
     assert dec["candle_time"] != forming_ts
 
 
+def test_usdjpy_and_order_calc_profit_sizing_and_budget_rejection(tmp_path):
+    from app.database.repository import Repository
+    from app.risk.engine import RiskEngine
+
+    repo = Repository(str(tmp_path / "jpy_risk.db"))
+
+    class _BrokerFeed:
+        def get_spread(self, sym):
+            return 0.015 if sym == "USDJPY" else 2.0
+        def get_tick(self, sym):
+            if sym == "USDJPY":
+                return {"bid": 151.50, "ask": 151.515}
+            return {"bid": 50000.0, "ask": 50002.0}
+        def get_symbol_info(self, sym):
+            if sym == "USDJPY":
+                return {"trade_contract_size": 100000.0, "trade_tick_value": 0.66, "trade_tick_size": 0.001,
+                        "trade_stops_level": 10, "volume_min": 0.01, "volume_step": 0.01, "point": 0.001}
+            # US30CASH with volume_min=0.10 so small account ($30) min lot loss exceeds 8% budget
+            return {"trade_contract_size": 1.0, "trade_tick_value": 0.01, "trade_tick_size": 0.01,
+                    "trade_stops_level": 100, "volume_min": 0.1, "volume_step": 0.1, "point": 0.01}
+        def estimate_sl_loss(self, sym, direction, volume, entry, sl):
+            if sym == "USDJPY":
+                # 0.15 price move * 0.01 lot * $660.07/(1.0*lot) ~= $0.99
+                return abs(entry - sl) * volume * 660.0
+            return abs(entry - sl) * volume * 1.0
+
+    cfg = {
+        "risk": {
+            "max_risk_per_trade": 0.005, "max_daily_loss": 0.02,
+            "allow_micro_lot_small_account": True, "max_small_account_risk_pct": 0.08,
+            "max_small_account_daily_loss": 0.12, "max_open_positions": 5,
+            "max_correlated_exposure": 3, "max_spread_multiplier": 5.0, "min_rr": 1.5,
+        }
+    }
+    engine = RiskEngine(cfg, repo, _BrokerFeed())
+
+    # USDJPY 15-pip SL on $28 account: true loss is ~$0.99 (< 8% = $2.24), must approve 0.01!
+    jpy_dec = {"symbol": "USDJPY", "decision": "BUY", "entry": {"price": 151.50},
+               "stop_loss": 151.35, "take_profit": [151.75]}
+    res_jpy = engine.validate(jpy_dec, {"balance": 28.0, "equity": 28.0})
+    assert res_jpy.approved, res_jpy.reasons_reject
+    assert res_jpy.calculated_lots == 0.01
+    assert 3.0 < res_jpy.risk_percent < 4.5
+
+    # US30CASH has volume_min=0.1; 35-pt SL * 0.1 = $3.50 > $2.24 budget -> must reject!
+    us30_dec = {"symbol": "US30CASH", "decision": "BUY", "entry": {"price": 50000.0},
+                "stop_loss": 49965.0, "take_profit": [50060.0]}
+    res_us30 = engine.validate(us30_dec, {"balance": 28.0, "equity": 28.0})
+    assert not res_us30.approved
+
+    # Check _daily_pnl() converts USDJPY floating loss properly to USD (not -$15,000!)
+    repo.save_position({"ticket": "J1", "symbol": "USDJPY", "direction": "BUY",
+                        "volume": 0.01, "entry_price": 151.60, "stop_loss": 151.35, "take_profit": 152.00})
+    dpnl = engine._daily_pnl()
+    assert -1.5 < dpnl < -0.1
+    repo.close()
+
+
+
 
 

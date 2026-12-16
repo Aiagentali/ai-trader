@@ -54,6 +54,59 @@ def get_contract_size(symbol: str, feed=None) -> float:
     return contract_size(symbol)
 
 
+def get_usd_per_price_unit(symbol: str, feed=None, entry: float = None) -> float:
+    """Account-currency (USD) value of a 1.0 price move for 1.0 lot."""
+    if feed is not None and hasattr(feed, "get_symbol_info"):
+        try:
+            info = feed.get_symbol_info(symbol)
+            if info:
+                tv = float(info.get("trade_tick_value") or 0.0)
+                ts = float(info.get("trade_tick_size") or 0.0)
+                if tv > 0 and ts > 0:
+                    return tv / ts
+        except Exception:
+            pass
+
+    csize = get_contract_size(symbol, feed)
+    clean = (symbol or "").split(".")[0].upper()
+    if len(clean) == 6 and clean.isalpha():
+        base, quote = clean[:3], clean[3:6]
+        if quote == "USD":
+            return csize
+        if base == "USD":
+            rate = float(entry) if (entry and float(entry) > 0) else 0.0
+            if rate <= 0 and feed is not None and hasattr(feed, "get_tick"):
+                t = feed.get_tick(symbol)
+                rate = float((t or {}).get("bid") or 0.0)
+            if rate > 0:
+                return csize / rate
+        elif quote != "USD":
+            if feed is not None and hasattr(feed, "get_tick"):
+                t_uq = feed.get_tick(f"USD{quote}")
+                if t_uq and (t_uq.get("bid") or 0) > 0:
+                    return csize / float(t_uq["bid"])
+                t_qu = feed.get_tick(f"{quote}USD")
+                if t_qu and (t_qu.get("bid") or 0) > 0:
+                    return csize * float(t_qu["bid"])
+            if quote == "JPY":
+                return csize / 150.0
+    return csize
+
+
+def estimate_trade_risk_usd(symbol: str, direction: str, volume: float,
+                            entry: float, stop_loss: float, feed=None) -> float:
+    """Estimate monetary risk at SL in account currency, preferring MT5 order_calc_profit."""
+    if feed is not None and hasattr(feed, "estimate_sl_loss"):
+        try:
+            est = feed.estimate_sl_loss(symbol, direction, volume, entry, stop_loss)
+            if est is not None and est > 0:
+                return float(est)
+        except Exception:
+            pass
+    unit_usd = get_usd_per_price_unit(symbol, feed, entry)
+    return abs(float(entry) - float(stop_loss)) * float(volume) * unit_usd
+
+
 # Rough currency-pair correlation groups (shared legs)
 CURRENCY_LEG = {
     "EURUSD": ("EUR", "USD"), "GBPUSD": ("GBP", "USD"), "USDJPY": ("USD", "JPY"),
@@ -121,22 +174,36 @@ def pip_size(symbol: str) -> float:
 def calc_position_size(balance: float, risk_pct: float, entry: float,
                        stop_loss: float, symbol: str,
                        allow_micro: bool = False, max_micro_risk_pct: float = 0.08,
-                       contract_size_override: float = None) -> float:
-    """Lots = risk_amount / (SL distance in price * contract size).
-    Supports small accounts by allowing 0.01 micro-lot if dollar loss is bounded.
+                       contract_size_override: float = None,
+                       volume_min: float = 0.01, volume_step: float = 0.01,
+                       usd_per_unit_override: float = None) -> float:
+    """Lots = risk_amount / (SL distance in price * USD per price unit).
+    Respects broker volume_min/volume_step and rejects if min lot exceeds max_micro_risk_pct.
     """
     risk_amount = balance * risk_pct
     dist = abs(entry - stop_loss)
-    if dist <= 0:
+    if dist <= 0 or balance <= 0:
         return 0.0
-    csize = contract_size_override if contract_size_override is not None else contract_size(symbol)
-    per_lot_loss = dist * csize
+    if usd_per_unit_override is not None and usd_per_unit_override > 0:
+        unit_usd = float(usd_per_unit_override)
+    elif contract_size_override is not None:
+        unit_usd = float(contract_size_override)
+    else:
+        unit_usd = get_usd_per_price_unit(symbol, feed=None, entry=entry)
+
+    per_lot_loss = dist * unit_usd
+    if per_lot_loss <= 0:
+        return 0.0
     lots = risk_amount / per_lot_loss
-    floored = math.floor(lots * 100) / 100  # 2-decimal floor
-    if floored < 0.01 and allow_micro and balance >= 10.0:
-        micro_loss = 0.01 * per_lot_loss
-        if micro_loss <= balance * max_micro_risk_pct:
-            return 0.01
+    step = float(volume_step or 0.01)
+    vmin = float(volume_min or 0.01)
+    floored = round(math.floor((lots + 1e-12) / step) * step, 8)
+    if floored < vmin:
+        if allow_micro and balance >= 10.0:
+            micro_loss = vmin * per_lot_loss
+            if micro_loss <= balance * max_micro_risk_pct:
+                return vmin
+        return 0.0
     return floored
 
 
@@ -260,19 +327,56 @@ class RiskEngine:
                 f"balance ${balance:.2f} below survival floor ${min_bal:.2f}")
             return res
 
+        sym_info = None
+        if hasattr(self.feed, "get_symbol_info"):
+            try:
+                sym_info = self.feed.get_symbol_info(symbol)
+            except Exception:
+                sym_info = None
+
+        vmin = float((sym_info or {}).get("volume_min") or 0.01)
+        vstep = float((sym_info or {}).get("volume_step") or 0.01)
+        stops_lvl = float((sym_info or {}).get("trade_stops_level") or 0)
+        pt = float((sym_info or {}).get("point") or 0.0)
+        if stops_lvl > 0 and pt > 0:
+            min_stop = stops_lvl * pt
+            if abs(entry - sl) < min_stop - 1e-12 or any(abs(tp - entry) < min_stop - 1e-12 for tp in tps):
+                res.reasons_reject.append(
+                    f"SL/TP distance inside broker trade_stops_level ({stops_lvl:.0f} pts)")
+                return res
+
         csize = get_contract_size(symbol, self.feed)
+        unit_usd = get_usd_per_price_unit(symbol, self.feed, entry)
         requested_risk = decision.get("position_size", {}).get("risk_percent")
         risk_pct = min(requested_risk, cfg["max_risk_per_trade"]) if requested_risk \
             else cfg["max_risk_per_trade"]
         max_micro_risk = cfg.get("max_small_account_risk_pct", 0.08)
         lots = calc_position_size(balance, risk_pct, entry, sl, symbol,
                                   allow_micro=allow_micro, max_micro_risk_pct=max_micro_risk,
-                                  contract_size_override=csize)
+                                  contract_size_override=csize,
+                                  volume_min=vmin, volume_step=vstep,
+                                  usd_per_unit_override=unit_usd)
         if lots <= 0:
             res.reasons_reject.append("position size rounds to zero")
             return res
+
+        # Authoritative check in account currency (prefers MT5 order_calc_profit)
+        budget_pct = max_micro_risk if allow_micro else risk_pct
+        actual_risk_usd = estimate_trade_risk_usd(symbol, d, lots, entry, sl, self.feed)
+        if balance > 0 and actual_risk_usd > balance * budget_pct * 1.005:
+            if lots > vmin and actual_risk_usd > 0:
+                scaled = lots * ((balance * budget_pct) / actual_risk_usd)
+                adj_lots = round(math.floor((scaled + 1e-12) / vstep) * vstep, 8)
+                if adj_lots >= vmin:
+                    lots = adj_lots
+                    actual_risk_usd = estimate_trade_risk_usd(symbol, d, lots, entry, sl, self.feed)
+            if actual_risk_usd > balance * budget_pct * 1.005:
+                res.reasons_reject.append(
+                    f"monetary risk ${actual_risk_usd:.2f} exceeds budget ${balance * budget_pct:.2f}")
+                return res
+
         res.calculated_lots = lots
-        res.risk_percent = round((lots * abs(entry - sl) * csize / balance) * 100, 3) if balance > 0 else 0.0
+        res.risk_percent = round((actual_risk_usd / balance) * 100, 3) if balance > 0 else 0.0
         if allow_micro and res.risk_percent > cfg["max_risk_per_trade"] * 100:
             res.warnings.append(
                 f"small_account_micro_lot_regime: risk {res.risk_percent:.2f}% > {cfg['max_risk_per_trade']*100:.2f}%"
@@ -318,11 +422,12 @@ class RiskEngine:
                 p_sl = p.get("stop_loss")
                 p_lots = p.get("volume") or p.get("lots") or 0.0
                 if p_entry is not None and p_sl is not None and p_lots > 0:
-                    p_csize = get_contract_size(p["symbol"], self.feed)
-                    total_open_risk += abs(p_entry - p_sl) * p_lots * p_csize / balance
+                    total_open_risk += estimate_trade_risk_usd(
+                        p["symbol"], p.get("direction", "BUY"), p_lots, p_entry, p_sl, self.feed
+                    ) / balance
                 else:
                     total_open_risk += cfg["max_risk_per_trade"]
-            new_risk = (lots * abs(entry - sl) * csize) / balance
+            new_risk = actual_risk_usd / balance
             if total_open_risk + new_risk > max_total_risk:
                 res.reasons_reject.append(
                     f"total open risk {(total_open_risk + new_risk) * 100:.1f}% > max {max_total_risk * 100:.1f}%")
@@ -397,23 +502,23 @@ class RiskEngine:
             "AND substr(exit_ts,1,10)=?", (today,)).fetchall()
         realized = sum((r["profit_loss"] or 0.0) for r in closed)
 
-        # floating PnL of open positions
+        # floating PnL of open positions (in account currency USD)
         floating = 0.0
         for p in self.repo.open_positions():
             lots = p.get("volume") or p.get("lots") or 0.0
             entry_p = p.get("entry_price")
             if lots <= 0 or entry_p is None:
                 continue
-            csize = get_contract_size(p["symbol"], self.feed)
+            unit_usd = get_usd_per_price_unit(p["symbol"], self.feed, entry_p)
             tick = self.feed.get_tick(p["symbol"]) if hasattr(self.feed, "get_tick") else None
             if tick is not None:
                 cur = tick.get("bid") if p["direction"] == "BUY" else tick.get("ask")
                 if cur is not None:
                     side_p = 1 if p["direction"] == "BUY" else -1
-                    floating += side_p * (cur - entry_p) * lots * csize
+                    floating += side_p * (cur - entry_p) * lots * unit_usd
                     continue
             if p.get("stop_loss") is not None:
-                floating -= abs(entry_p - p["stop_loss"]) * lots * csize
+                floating -= abs(entry_p - p["stop_loss"]) * lots * unit_usd
         return realized + floating
 
     def _consecutive_losses(self) -> int:

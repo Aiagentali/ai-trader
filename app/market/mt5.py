@@ -182,11 +182,30 @@ class MT5Feed(MarketDataFeed):
         return {
             "symbol": symbol,
             "trade_contract_size": float(getattr(info, "trade_contract_size", 0.0) or 0.0),
+            "trade_tick_value": float(getattr(info, "trade_tick_value", 0.0) or 0.0),
+            "trade_tick_size": float(getattr(info, "trade_tick_size", 0.0) or 0.0),
+            "trade_stops_level": int(getattr(info, "trade_stops_level", 0) or 0),
             "volume_min": float(getattr(info, "volume_min", 0.01) or 0.01),
             "volume_step": float(getattr(info, "volume_step", 0.01) or 0.01),
+            "volume_max": float(getattr(info, "volume_max", 100.0) or 100.0),
             "digits": int(getattr(info, "digits", 5) or 5),
             "point": float(getattr(info, "point", 0.00001) or 0.00001),
         }
+
+    def estimate_sl_loss(self, symbol: str, direction: str, volume: float,
+                         entry: float, stop_loss: float):
+        """Calculate exact SL loss in account currency using MT5 order_calc_profit."""
+        calc_fn = getattr(self.mt5, "order_calc_profit", None)
+        if not callable(calc_fn):
+            return None
+        try:
+            order_type = self.mt5.ORDER_TYPE_BUY if direction == "BUY" else self.mt5.ORDER_TYPE_SELL
+            profit = calc_fn(order_type, symbol, float(volume), float(entry), float(stop_loss))
+            if profit is None:
+                return None
+            return abs(float(profit))
+        except Exception:
+            return None
 
     def get_account_info(self) -> dict:
         acc = self.mt5.account_info()
